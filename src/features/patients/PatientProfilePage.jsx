@@ -1,0 +1,2464 @@
+import React, { useEffect, useState, useRef } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import {
+    ArrowLeft, User, Phone, Mail, FileText, Activity, Thermometer,
+    Droplet, Calendar, HeartPulse, Edit, Zap, Ruler, Beaker,
+    FileSearch, ReceiptText, ClipboardList, Plus, Trash2, Camera,
+    Upload, X, Check, Save, ChevronDown, ChevronUp, Download,
+    Share2, Stethoscope, Search, Clock, ArrowRight, ExternalLink,
+    History, Info, Video, MapPin, Building2, CreditCard, Smartphone,
+    LayoutGrid, Wallet,
+    Weight
+} from 'lucide-react';
+import { getPatientById, updatePatient, getPatientList, readReportFilePreview } from './mockPatientStore';
+import { addPrescriptionFromPatientProfile } from '../prescriptions/mockPrescriptionStore';
+import { createReferralFromPatientProfile, createReferral } from '../referrals/mockReferralsStore';
+import { addInvoice } from '../billing/mockBillingStore';
+
+const billToBillingInvoice = (patient, bill) => {
+    const payModeRaw = String(bill?.paymentMode || '').toLowerCase();
+    const payMode =
+        payModeRaw === 'split' ? 'split' : payModeRaw === 'upi' ? 'upi' : payModeRaw === 'card' ? 'card' : 'cash';
+
+    const payLabel =
+        payMode === 'cash'
+            ? 'Cash'
+            : payMode === 'card'
+                ? 'Card / Debit / Credit'
+                : payMode === 'upi'
+                    ? 'UPI / Online'
+                    : 'Split Payment';
+
+    const paySplits =
+        payMode === 'split' && Array.isArray(bill?.splitPayments)
+            ? bill.splitPayments.reduce(
+                (acc, s) => {
+                    const mode = String(s?.mode || '').toLowerCase();
+                    const amt = Number(s?.amount) || 0;
+                    if (mode.includes('cash')) acc.cash += amt;
+                    else if (mode.includes('upi')) acc.upi += amt;
+                    else if (mode.includes('card')) acc.card += amt;
+                    return acc;
+                },
+                { cash: 0, upi: 0, card: 0 }
+            )
+            : null;
+
+    const fees = (bill?.items || []).map((i) => ({
+        t: i?.type || 'Other Charges',
+        d: i?.desc || '',
+        a: Number(i?.price) || 0
+    }));
+
+    return {
+        id: bill?.id,
+        name: patient?.name || bill?.patientName || 'Patient',
+        date: bill?.date || new Date().toISOString().split('T')[0],
+        amount: Number(bill?.total) || fees.reduce((s, f) => s + (Number(f.a) || 0), 0),
+        status: String(bill?.status || '').toLowerCase() === 'paid' ? 'paid' : 'pending',
+        docName: bill?.doctorName || patient?.doctorName || 'Dr. Assigned',
+        hospName: bill?.hospitalName || patient?.hospitalName || 'Medoho Health Clinic',
+        hospAddr: bill?.address || patient?.address || '—',
+        hospPhone: bill?.phone || patient?.phone || '—',
+        patientId: patient?.id || '—',
+        patientAge: patient?.age ?? '—',
+        patientGender: patient?.gender ?? '—',
+        patientPhone: patient?.phone ?? '—',
+        dept: patient?.dept || patient?.department || 'General',
+        fees,
+        payMode,
+        payLabel,
+        paySplits
+    };
+};
+
+const MEDICINES_LIST = [
+    'Paracetamol 500mg', 'Amoxicillin 250mg', 'Ibuprofen 400mg',
+    'Cough Syrup', 'Vitamin C 1000mg', 'Omeprazole 20mg',
+    'Metformin 500mg', 'Cetirizine 10mg', 'Amlodipine 5mg',
+    'Atorvastatin 10mg', 'Azithromycin 500mg', 'Pantoprazole 40mg'
+];
+
+const PatientProfilePage = () => {
+    // PRINT-ONLY STYLES FOR PROFESSIONAL FORMAT
+    const printStyles = `
+        @media print {
+            body * { visibility: hidden; }
+            #printable-report, #printable-report * { visibility: visible; }
+            #printable-report { 
+                position: absolute; 
+                left: 0; 
+                top: 0; 
+                width: 100%; 
+                padding: 40px;
+                background: white;
+            }
+            .no-print { display: none !important; }
+            @page { size: auto; margin: 20mm; }
+            .report-card { border: 1px solid #eee; break-inside: avoid; }
+        }
+    `;
+
+    const { id } = useParams();
+    const navigate = useNavigate();
+    const [patient, setPatient] = useState(null);
+    const [activeSection, setActiveSection] = useState('reports');
+    const [showFullReport, setShowFullReport] = useState(false);
+    const [isEditingProfile, setIsEditingProfile] = useState(false);
+    const [tempPatient, setTempPatient] = useState(null);
+
+    // Session State for Sidebar Sync
+    const [sessionData, setSessionData] = useState({
+        prescriptions: [],
+        reports: [],
+        followUp: null,
+        referral: null,
+        bills: [],
+        notes: ''
+    });
+    const [showAddPrescriptionModal, setShowAddPrescriptionModal] = useState(false);
+    const [showAddReportModal, setShowAddReportModal] = useState(false);
+    const [showAddFollowUpModal, setShowAddFollowUpModal] = useState(false);
+    const [showAddReferralModal, setShowAddReferralModal] = useState(false);
+    const [showAddBillModal, setShowAddBillModal] = useState(false);
+    const [viewingPrescription, setViewingPrescription] = useState(null);
+    const [viewingReport, setViewingReport] = useState(null);
+    const [showAllPrescriptions, setShowAllPrescriptions] = useState(false);
+    const [showAllReports, setShowAllReports] = useState(false);
+    const [showAllBills, setShowAllBills] = useState(false);
+    const [showAllReferrals, setShowAllReferrals] = useState(false);
+    const [showAllFollowUps, setShowAllFollowUps] = useState(false);
+
+    useEffect(() => {
+        const data = getPatientById(id);
+        if (data) {
+            setPatient({
+                ...data,
+                bills: data.bills || [],
+                referrals: data.referrals || [],
+                prescriptions: data.prescriptions || []
+            });
+        }
+    }, [id]);
+
+    if (!patient) return <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center font-bold text-slate-500">Loading profile...</div>;
+
+    const sections = [
+
+        { id: 'pres', label: 'Prescription', icon: <ClipboardList size={22} />, color: 'bg-emerald-50 text-emerald-600 border-emerald-100' },
+        { id: 'reports', label: 'Reports', icon: <FileSearch size={22} />, color: 'bg-amber-50 text-amber-600 border-amber-100' },
+        { id: 'followup', label: 'Follow-up', icon: <Calendar size={22} />, color: 'bg-rose-50 text-rose-600 border-rose-100' },
+        { id: 'referral', label: 'Referral', icon: <Share2 size={22} />, color: 'bg-blue-50 text-blue-600 border-blue-100' },
+        { id: 'bill', label: 'Bill', icon: <ReceiptText size={22} />, color: 'bg-indigo-50 text-indigo-600 border-indigo-100' },
+
+    ];
+
+    const toggleSection = (sectionId) => {
+        setActiveSection(activeSection === sectionId ? null : sectionId);
+    };
+
+    return (
+        <div className="min-h-screen bg-[#F8FAFC] print:bg-white">
+
+            {/* Header - Hidden on print */}
+            <header className="h-16 bg-white border-b border-[#E2E8F0] px-6 flex items-center justify-between sticky top-0 z-40 print:hidden">
+                <div className="flex items-center gap-4">
+                    <button onClick={() => navigate('/patients')} className="text-[#64748B] hover:text-brand-start transition-colors">
+                        <ArrowLeft size={18} />
+                    </button>
+                    <div className="h-5 w-[1px] bg-slate-200"></div>
+                    <h1 className="text-lg font-black text-[#1E293B] tracking-tight">Clinical Dashboard</h1>
+                </div>
+                <div className="flex items-center gap-2">
+                    {isEditingProfile ? (
+                        <>
+                            <button
+                                onClick={() => {
+                                    updatePatient(patient.id, tempPatient);
+                                    setPatient(tempPatient);
+                                    setIsEditingProfile(false);
+                                }}
+                                className="bg-emerald-500 hover:bg-emerald-600 text-white py-2 px-4 rounded-xl font-bold text-xs tracking-wide transition-all flex items-center gap-2 shadow-lg shadow-emerald-500/20"
+                            >
+                                <Check size={14} /> Save
+                            </button>
+                            <button
+                                onClick={() => setIsEditingProfile(false)}
+                                className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-4 rounded-xl font-bold text-xs tracking-wide transition-all"
+                            >
+                                <X size={14} /> Cancel
+                            </button>
+                        </>
+                    ) : (
+                        <button
+                            onClick={() => {
+                                setTempPatient(patient);
+                                setIsEditingProfile(true);
+                            }}
+                            className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-4 rounded-xl font-bold text-xs tracking-wide transition-all flex items-center gap-2"
+                        >
+                            <Edit size={14} /> Edit
+                        </button>
+                    )}
+                    {!isEditingProfile && (
+                        <button
+                            onClick={() => window.print()}
+                            className="btn-brand py-2 px-6 rounded-xl font-bold text-xs tracking-wide text-white flex items-center gap-2 shadow-lg shadow-brand-start/20 hover:scale-[1.02] active:scale-95 transition-all"
+                        >
+                            <Save size={14} /> Save & Print
+                        </button>
+                    )}
+                </div>
+            </header>
+
+            <div className="max-w-[1240px] mx-auto py-2 px-2 space-y-4">
+
+                {/* UNIVERSAL PROFILE CONTAINER - Consolidates all profile info into 3 child divs */}
+                <div className={`bg-white rounded-[40px] border ${isEditingProfile ? 'border-brand-start ring-8 ring-brand-start/5' : 'border-[#E2E8F0] shadow-sm'} p-8 transition-all duration-500`}>
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+
+                        {/* COLUMN 1: Identity & Case Narrative (4/12) */}
+                        <div className="lg:col-span-4 flex flex-col gap-2">
+                            <div className="flex items-center gap-6">
+                                <div className="w-20 h-20 shrink-0 rounded-[36px] bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-4xl border-4 border-white ring-1 ring-brand-start/5 shadow-sm">
+                                    {(isEditingProfile ? tempPatient.name : patient.name).substring(0, 2).toUpperCase()}
+                                </div>
+                                <div className="space-y-1">
+                                    {isEditingProfile ? (
+                                        <input
+                                            value={tempPatient.name}
+                                            onChange={(e) => setTempPatient({ ...tempPatient, name: e.target.value })}
+                                            className="text-2xl font-black text-[#1E293B] bg-slate-50 border border-slate-100 rounded-xl px-4 py-2 outline-none w-full mb-1"
+                                        />
+                                    ) : (
+                                        <h2 className="text-3xl font-black text-[#1E293B] tracking-tight leading-none">{patient.name}</h2>
+                                    )}
+                                    <div className="flex items-center gap-2">
+                                        <span className="bg-slate-100 text-slate-500 text-[10px] font-black px-2 py-0.5 rounded-md tracking-widest uppercase">Patient ID: {patient.id}</span>
+                                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-black tracking-widest uppercase ${patient.gender === 'Female' ? 'bg-rose-50 text-rose-500' : 'bg-brand-start/10 text-brand-start'}`}>{patient.gender}</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-slate-50/50 rounded-3xl p-5 border border-slate-100 space-y-3">
+                                <div>
+                                    <p className="text-[15px] font-black text-brand-start/80 uppercase tracking-widest mb-1.5 flex items-center gap-2"><MapPin size={12} /> Residential Address</p>
+                                    {isEditingProfile ? (
+                                        <input value={tempPatient.address} onChange={(e) => setTempPatient({ ...tempPatient, address: e.target.value })} className="w-full bg-white border border-slate-200 rounded-lg p-2 text-sm font-bold" />
+                                    ) : (
+                                        <p className="text-xs font-bold text-slate-800 uppercase leading-snug">{patient.address || 'Address not listed'}</p>
+                                    )}
+                                </div>
+                                <div className="pt-3 border-t border-slate-100">
+                                    <p className="text-[15px] font-black text-brand-start/80 uppercase tracking-widest mb-1.5 flex items-center gap-2"><ClipboardList size={12} />Symptoms</p>
+                                    {isEditingProfile ? (
+                                        <textarea value={tempPatient.symptoms} onChange={(e) => setTempPatient({ ...tempPatient, symptoms: e.target.value })} className="w-full bg-white border border-slate-200 rounded-lg p-2 text-sm font-bold h-20 resize-none" />
+                                    ) : (
+                                        <p className="text-sm font-bold text-slate-600 italic leading-relaxed">"{patient.symptoms || 'General wellness checkup'}"</p>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* COLUMN 2: Clinical & Contact Tray (4/12) */}
+                        <div className="lg:col-span-4 border-l border-slate-100 pl-0 lg:pl-10 flex flex-col gap-6">
+                            <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+                                <div className="space-y-1">
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Age Record</p>
+                                    <p className="text-xl font-black text-slate-800">{patient.age} Years</p>
+                                </div>
+                                <div className="space-y-1 text-right">
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Joined On</p>
+                                    <p className="text-sm font-black text-slate-600">{patient.joinDate}</p>
+                                </div>
+                                <div className="col-span-2 pt-2 border-t border-slate-50 space-y-4">
+                                    <div className="flex items-center justify-between group">
+                                        <div className="space-y-0.5">
+                                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Primary Contact</p>
+                                            <p className="text-base font-black text-slate-800">{patient.phone}</p>
+                                        </div>
+                                        <div className="w-10 h-10 rounded-xl bg-slate-50 text-slate-400 flex items-center justify-center group-hover:bg-brand-start group-hover:text-white transition-all cursor-pointer shadow-sm">
+                                            <Phone size={18} />
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center justify-between group">
+                                        <div className="space-y-0.5">
+                                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Email Identity</p>
+                                            <p className="text-base font-black text-slate-800 truncate max-w-[180px]">{patient.email || 'N/A'}</p>
+                                        </div>
+                                        <div className="w-10 h-10 rounded-xl bg-slate-50 text-slate-400 flex items-center justify-center group-hover:bg-brand-start group-hover:text-white transition-all cursor-pointer shadow-sm">
+                                            <Mail size={18} />
+                                        </div>
+                                    </div>
+                                    <div className="pt-4 border-t border-slate-100">
+                                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Assigned Department</p>
+                                        <div className="bg-brand-start/5 border border-brand-start/10 rounded-xl px-4 py-2 flex items-center justify-between">
+                                            <span className="text-sm font-black text-brand-start uppercase tracking-tight">{patient.department}</span>
+                                            <Stethoscope size={16} className="text-brand-start/40" />
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* COLUMN 3: Vital Analytics (4/12) */}
+                        <div className="lg:col-span-4 border-l border-slate-100 pl-0 lg:pl-10">
+                            <h3 className="text-[11  px] font-black text-slate-300 uppercase tracking-[0.2em] mb-4">Real-time Vitals</h3>
+                            <div className="grid grid-cols-2 gap-3">
+                                <VitalInput icon={<HeartPulse size={22} />} label="BP" val={isEditingProfile ? (tempPatient.vitals?.bp || tempPatient.bp) : (patient.vitals?.bp || patient.bp)} unit="mmHg" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), bp: v } })} color="rose" />
+                                <VitalInput icon={<Beaker size={22} />} label="Sugar" val={isEditingProfile ? (tempPatient.vitals?.sugar || tempPatient.sugar) : (patient.vitals?.sugar || patient.sugar)} unit="mg/dL" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), sugar: v } })} color="violet" />
+                                <VitalInput icon={<Thermometer size={22} />} label="Temp" val={isEditingProfile ? (tempPatient.vitals?.fever || tempPatient.fever) : (patient.vitals?.fever || patient.fever)} unit="°F" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), fever: v } })} color="amber" />
+                                <VitalInput icon={<Weight size={22} />} label="Weight" val={isEditingProfile ? (tempPatient.vitals?.weight || tempPatient.weight) : (patient.vitals?.weight || patient.weight)} unit="kg" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), weight: v } })} color="teal" />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* CLINICAL ACTION TABS */}
+                <div className="bg-white rounded-[32px] border border-[#E2E8F0] shadow-sm p-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+                    {sections.map((section) => (
+                        <button
+                            key={section.id}
+                            onClick={() => setActiveSection(section.id)}
+                            className={`flex-1 min-w-[150px] flex flex-col items-center justify-center gap-2 py-2 rounded-[28px] transition-all duration-300 border-2 ${activeSection === section.id ? 'bg-brand-gradient border-[#1a6b8a] shadow-xl shadow-brand-start/20 scale-[1.02]' : 'bg-white border-[#F1F5F9] hover:bg-slate-50 hover:border-slate-200'}`}
+                        >
+                            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-inner ${activeSection === section.id ? 'bg-white/10 text-white' : section.color}`}>
+                                {section.icon}
+                            </div>
+                            <div className="text-center">
+                                <span className={`block text-[15px] font-black uppercase tracking-widest ${activeSection === section.id ? 'text-white' : 'text-slate-900'}`}>
+                                    {section.label}
+                                </span>
+                                <span className={`text-[9px] font-black uppercase tracking-wider opacity-60 ${activeSection === section.id ? 'text-white' : 'text-slate-400'}`}>
+                                    {section.id === 'pres' && `${(patient.prescriptions || []).length} Records`}
+                                    {section.id === 'reports' && `${(patient.reports || []).length} Documents`}
+                                    {section.id === 'followup' && (
+                                        (patient.followUps || []).length > 0
+                                            ? `Next: ${new Date(patient.followUps[0].date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+                                            : 'No Schedule'
+                                    )}
+                                    {section.id === 'referral' && `${(patient.referrals || []).length} Sent`}
+                                    {section.id === 'bill' && `${(patient.bills || []).length} Invoices`}
+                                </span>
+                            </div>
+                        </button>
+                    ))}
+                </div>
+
+                {/* ACTIVE CONTENT AREA */}
+                {activeSection && (
+                    <div className="bg-white rounded-[32px] border border-[#E2E8F0] shadow-xl p-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                        <div className="flex items-center gap-4 mb-6 pb-4 border-b border-slate-50">
+                            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${sections.find(s => s.id === activeSection).color}`}>
+                                {sections.find(s => s.id === activeSection).icon}
+                            </div>
+                            <div>
+                                <h3 className="text-lg font-black text-slate-900 tracking-tight">{sections.find(s => s.id === activeSection).label}</h3>
+                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest italic">Clinical Module</p>
+                            </div>
+                        </div>
+
+                        {activeSection === 'pres' && (
+                            <div className="space-y-6">
+                                <div className="flex items-center justify-between mb-2">
+                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Prescription History</h4>
+                                    <button
+                                        onClick={() => setShowAddPrescriptionModal(true)}
+                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
+                                    >
+                                        <Plus size={16} /> New Prescription
+                                    </button>
+                                </div>
+                                <div className={`space-y-6 ${(patient.prescriptions || []).length > 5 ? 'max-h-[700px] overflow-y-auto pr-2 custom-scrollbar' : ''}`}>
+                                    {(!patient.prescriptions || patient.prescriptions.length === 0) ? (
+                                        <div className="text-center py-20 border-2 border-dashed border-slate-100 rounded-[32px] text-slate-300 font-bold italic">
+                                            No prescription history found.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            <div className="flex items-center gap-2 mb-6">
+                                                <History size={16} className="text-[#1a6b8a]" />
+                                                <h3 className="font-black text-sm uppercase tracking-widest text-[#1E293B]">PREVIOUS RX HISTORY</h3>
+                                            </div>
+                                            {[...patient.prescriptions]
+                                                .sort((a, b) => new Date(b.date) - new Date(a.date))
+                                                .slice(0, showAllPrescriptions ? patient.prescriptions.length : 3)
+                                                .map((pres, i) => (
+                                                    <div key={pres.id || i} className="bg-slate-50/50 border border-slate-100 rounded-[20px] p-5 flex items-center justify-between hover:border-slate-200 transition-colors">
+                                                        <div className="flex items-center gap-10">
+                                                            <div className="w-28 pl-2">
+                                                                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">DATE</p>
+                                                                <p className="font-black text-[#1E293B] text-[13px]">{new Date(pres.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
+                                                            </div>
+                                                            <div className="w-px h-10 bg-slate-200"></div>
+                                                            <div>
+                                                                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">PHYSICIAN</p>
+                                                                <p className="font-black text-[#1E293B] text-[13px]">{pres.doctorName}</p>
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            onClick={() => setViewingPrescription(pres)}
+                                                            className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-8 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95"
+                                                        >
+                                                            VIEW
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            {patient.prescriptions.length > 3 && !showAllPrescriptions && (
+                                                <button
+                                                    onClick={() => setShowAllPrescriptions(true)}
+                                                    className="w-full py-4 mt-2 border-2 border-dashed border-slate-200 rounded-2xl text-[10px] font-black text-[#64748B] uppercase tracking-[0.15em] hover:border-brand-start hover:text-brand-start hover:bg-brand-50/50 transition-all"
+                                                >
+                                                    View {patient.prescriptions.length - 3} More Session{patient.prescriptions.length - 3 > 1 ? 's' : ''}
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                        {activeSection === 'reports' && (
+                            <div className="space-y-6">
+                                <div className="flex items-center justify-between mb-2">
+                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Medical History Reports</h4>
+                                    <button
+                                        onClick={() => setShowAddReportModal(true)}
+                                        className="bg-amber-500 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-amber-500/20 hover:scale-[1.02] transition-all"
+                                    >
+                                        <Plus size={16} /> New Report
+                                    </button>
+                                </div>
+                                <div className={`space-y-4 ${(patient.reports || []).length > 5 ? 'max-h-[700px] overflow-y-auto pr-2 custom-scrollbar' : ''}`}>
+                                    {(!patient.reports || patient.reports.length === 0) ? (
+                                        <div className="text-center py-20 border-2 border-dashed border-slate-100 rounded-[32px] text-slate-300 font-bold italic">
+                                            No diagnostic reports uploaded yet.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            <div className="flex items-center gap-2 mb-6">
+                                                <History size={16} className="text-[#1a6b8a]" />
+                                                <h3 className="font-black text-sm uppercase tracking-widest text-[#1E293B]">REPORTS</h3>
+                                            </div>
+                                            {[...patient.reports]
+                                                .sort((a, b) => new Date(b.date) - new Date(a.date))
+                                                .slice(0, showAllReports ? patient.reports.length : 3)
+                                                .map((report) => (
+                                                    <ReportCard key={report.id} report={report} onView={() => setViewingReport(report)} />
+                                                ))}
+
+                                            {patient.reports.length > 3 && !showAllReports && (
+                                                <button
+                                                    onClick={() => setShowAllReports(true)}
+                                                    className="w-full py-4 mt-2 border-2 border-dashed border-slate-200 rounded-2xl text-[10px] font-black text-[#64748B] uppercase tracking-[0.15em] hover:border-brand-start hover:text-brand-start hover:bg-brand-50/50 transition-all"
+                                                >
+                                                    View {patient.reports.length - 3} More Report{patient.reports.length - 3 > 1 ? 's' : ''}
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                        {activeSection === 'bill' && (
+                            <div className="space-y-6">
+                                <div className="flex items-center justify-between mb-2">
+                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Patient Ledger & Invoices</h4>
+                                    <button
+                                        onClick={() => setShowAddBillModal(true)}
+                                        className="bg-emerald-600 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-emerald-600/20 hover:scale-[1.02] transition-all"
+                                    >
+                                        <Plus size={16} /> New Bill
+                                    </button>
+                                </div>
+                                <div className="space-y-6">
+                                    {(!patient.bills || patient.bills.length === 0) ? (
+                                        <div className="text-center py-20 border-2 border-dashed border-slate-100 rounded-[32px] text-slate-300 font-bold italic">
+                                            No billing history found.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            {[...patient.bills]
+                                                .sort((a, b) => new Date(b.date) - new Date(a.date))
+                                                .slice(0, showAllBills ? patient.bills.length : 3)
+                                                .map((bill) => (
+                                                    <BillCard key={bill.id} bill={bill} />
+                                                ))}
+
+                                            {patient.bills.length > 3 && !showAllBills && (
+                                                <button
+                                                    onClick={() => setShowAllBills(true)}
+                                                    className="w-full py-4 mt-2 border-2 border-dashed border-slate-200 rounded-2xl text-[10px] font-black text-[#64748B] uppercase tracking-[0.15em] hover:border-brand-start hover:text-brand-start hover:bg-brand-50/50 transition-all"
+                                                >
+                                                    View {patient.bills.length - 3} More Invoice{patient.bills.length - 3 > 1 ? 's' : ''}
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                        {activeSection === 'referral' && (
+                            <div className="space-y-6">
+                                <div className="flex items-center justify-between mb-2">
+                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Referrals</h4>
+                                    <button
+                                        onClick={() => setShowAddReferralModal(true)}
+                                        className="bg-rose-600 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-rose-600/20 hover:scale-[1.02] transition-all"
+                                    >
+                                        <Plus size={16} /> New Referral
+                                    </button>
+                                </div>
+                                <div className="space-y-6">
+                                    {(!patient.referrals || patient.referrals.length === 0) ? (
+                                        <div className="text-center py-20 border-2 border-dashed border-slate-100 rounded-[32px] text-slate-300 font-bold italic">
+                                            No external referrals recorded.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            {[...patient.referrals]
+                                                .sort((a, b) => new Date(b.date) - new Date(a.date))
+                                                .slice(0, showAllReferrals ? patient.referrals.length : 3)
+                                                .map((ref) => (
+                                                    <ReferralCard key={ref.id} referral={ref} patientName={patient.name} />
+                                                ))}
+
+                                            {patient.referrals.length > 3 && !showAllReferrals && (
+                                                <button
+                                                    onClick={() => setShowAllReferrals(true)}
+                                                    className="w-full py-4 mt-2 border-2 border-dashed border-slate-200 rounded-2xl text-[10px] font-black text-[#64748B] uppercase tracking-[0.15em] hover:border-brand-start hover:text-brand-start hover:bg-brand-50/50 transition-all"
+                                                >
+                                                    View {patient.referrals.length - 3} More Referral{patient.referrals.length - 3 > 1 ? 's' : ''}
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                        {activeSection === 'followup' && (
+                            <div className="space-y-6">
+                                <div className="flex items-center justify-between mb-2">
+                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Follow-up History</h4>
+                                    <button
+                                        onClick={() => setShowAddFollowUpModal(true)}
+                                        className="bg-slate-900 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-slate-900/10 hover:scale-[1.02] transition-all"
+                                    >
+                                        <Plus size={16} /> Record Follow-up
+                                    </button>
+                                </div>
+                                <div className="space-y-6">
+                                    {(!patient.followUps || patient.followUps.length === 0) ? (
+                                        <div className="text-center py-20 border-2 border-dashed border-slate-100 rounded-[32px] text-slate-300 font-bold italic">
+                                            No clinical follow-ups recorded.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            {[...patient.followUps]
+                                                .sort((a, b) => new Date(b.date) - new Date(a.date))
+                                                .slice(0, showAllFollowUps ? patient.followUps.length : 3)
+                                                .map((fu) => (
+                                                    <FollowUpCard key={fu.id} followup={fu} />
+                                                ))}
+
+                                            {patient.followUps.length > 3 && !showAllFollowUps && (
+                                                <button
+                                                    onClick={() => setShowAllFollowUps(true)}
+                                                    className="w-full py-4 mt-2 border-2 border-dashed border-slate-200 rounded-2xl text-[10px] font-black text-[#64748B] uppercase tracking-[0.15em] hover:border-brand-start hover:text-brand-start hover:bg-brand-50/50 transition-all"
+                                                >
+                                                    View {patient.followUps.length - 3} More Scheduled{patient.followUps.length - 3 > 1 ? 's' : ''}
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+
+            {/* FULL REPORT MODAL (Digital Review) */}
+            {showFullReport && (
+                <div className="fixed inset-0 z-[100] bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4 md:p-8 animate-in fade-in duration-300">
+                    <div className="bg-white w-full max-w-[1000px] h-full max-h-[90vh] rounded-[48px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-10 duration-500">
+                        <div className="h-24 bg-slate-50 border-b border-slate-100 px-10 flex items-center justify-between shrink-0">
+                            <div className="flex items-center gap-4">
+                                <div className="w-12 h-12 bg-slate-900 rounded-2xl flex items-center justify-center text-white">
+                                    <FileText size={20} />
+                                </div>
+                                <div>
+                                    <h4 className="text-xl font-black text-slate-900 tracking-tight">Complete Health Record</h4>
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest italic">{patient.name} • {patient.id}</p>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-4">
+                                <button onClick={() => window.print()} className="bg-white border border-slate-200 px-6 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest hover:border-brand-start transition-all">Print PDF</button>
+                                <button onClick={() => setShowFullReport(false)} className="w-12 h-12 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-500 transition-all">
+                                    <X size={24} />
+                                </button>
+                            </div>
+                        </div>
+                        <div className="flex-grow overflow-y-auto p-12 space-y-12">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-8 text-slate-600">
+                                <div className="md:col-span-1 space-y-8">
+                                    <div className="space-y-4">
+                                        <h5 className="text-[10px] font-black text-slate-300 uppercase tracking-widest">Digital Profile Identity</h5>
+                                        <div className="space-y-3">
+                                            <p className="text-xs font-bold text-slate-500">Gender: <span className="text-slate-900 font-black">{patient.gender}</span></p>
+                                            <p className="text-xs font-bold text-slate-500">Age: <span className="text-slate-900 font-black">{patient.age}Y</span></p>
+                                            <p className="text-xs font-bold text-slate-500">Phone: <span className="text-slate-900 font-black">{patient.phone}</span></p>
+                                            <p className="text-xs font-bold text-slate-500">Email: <span className="text-slate-900 font-black">{patient.email || 'N/A'}</span></p>
+                                        </div>
+                                    </div>
+                                    <div className="space-y-4 pt-4 border-t border-slate-50">
+                                        <h5 className="text-[10px] font-black text-slate-300 uppercase tracking-widest">Clinical Anthropometrics</h5>
+                                        <div className="space-y-3">
+                                            <p className="text-xs font-bold text-slate-500">Weight: <span className="text-slate-900 font-black">{(patient.vitals?.weight || patient.weight) || '---'} kg</span></p>
+                                            <p className="text-xs font-bold text-slate-500">Height: <span className="text-slate-900 font-black">{(patient.vitals?.height || patient.height) || '---'} cm</span></p>
+                                            <p className="text-xs font-bold text-slate-500">BP: <span className="text-slate-900 font-black">{(patient.vitals?.bp || patient.bp) || '---'} mmHg</span></p>
+                                            <p className="text-xs font-bold text-slate-500">Sugar: <span className="text-slate-900 font-black">{(patient.vitals?.sugar || patient.sugar) || '---'} mg/dL</span></p>
+                                            <p className="text-xs font-bold text-slate-500">Temp: <span className="text-slate-900 font-black">{(patient.vitals?.fever || patient.fever) || '---'} °F</span></p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="md:col-span-2 space-y-10">
+                                    <div className="space-y-6">
+                                        <h5 className="text-[10px] font-black text-slate-300 uppercase tracking-widest italic underline decoration-brand-start decoration-2 underline-offset-8 mb-6">Patient Clinical Context & Narrative</h5>
+                                        <div className="bg-slate-50 p-6 rounded-3xl border border-slate-100 mb-6">
+                                            <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Chief Complaints / History</p>
+                                            <p className="text-sm font-medium text-slate-800 italic leading-relaxed">"{patient.symptoms || 'General wellness and routine clinical registration.'}"</p>
+                                        </div>
+                                        <div className="bg-slate-50 p-6 rounded-3xl border border-slate-100">
+                                            <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Residential Address</p>
+                                            <p className="text-sm font-black text-slate-900 uppercase leading-relaxed">{patient.address || 'Address not listed'}</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* PRINT-ONLY OFFICIAL DOSSIER (Hidden in Browser) */}
+            <div id="printable-report" className="hidden print:block font-serif text-slate-900">
+                <style>{printStyles}</style>
+                <div className="flex justify-between items-start border-b-4 border-slate-900 pb-8 mb-10">
+                    <div className="space-y-1">
+                        <h1 className="text-3xl font-black tracking-tighter uppercase">Medeho Hospital Group</h1>
+                        <p className="text-sm font-bold opacity-70 italic tracking-widest uppercase text-slate-500">Excellence in Precision Medicine</p>
+                        <div className="pt-4 text-[10px] font-medium leading-relaxed max-w-xs uppercase">
+                            7th Floor, Medical Tech Park, Mumbai, India<br />
+                            Contact: +91 99200 44800 | support@medeho.com
+                        </div>
+                    </div>
+                    <div className="text-right space-y-2">
+                        <div className="bg-slate-900 text-white px-4 py-1 text-[10px] font-black uppercase tracking-widest inline-block">Official Patient Record</div>
+                        <p className="text-[10px] font-black uppercase tracking-widest">Date: {new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                        <p className="text-[10px] font-bold text-slate-400">Ref: MDH-{id}-REC</p>
+                    </div>
+                </div>
+                <div className="grid grid-cols-2 gap-12 mb-12 bg-slate-50 p-8 border border-slate-200">
+                    <div className="space-y-4">
+                        <h3 className="text-[10px] font-black uppercase text-slate-900 border-b border-slate-300 pb-2">Identification</h3>
+                        <div className="grid grid-cols-2 gap-y-2">
+                            <span className="text-[10px] font-bold text-slate-400">Name</span>
+                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.name}</span>
+                            <span className="text-[10px] font-bold text-slate-400">Age / Gender</span>
+                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.age}Y • {patient.gender}</span>
+                            <span className="text-[10px] font-bold text-slate-400">Phone Contact</span>
+                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.phone}</span>
+                            <span className="text-[10px] font-bold text-slate-400">Email ID</span>
+                            <span className="text-[11px] font-black uppercase text-slate-900 font-serif">{patient.email || 'N/A'}</span>
+                            <span className="text-[10px] font-bold text-slate-400">Patient ID</span>
+                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.id}</span>
+                        </div>
+                    </div>
+                    <div className="space-y-4">
+                        <h3 className="text-[10px] font-black uppercase text-slate-900 border-b border-slate-300 pb-2">Case Metadata</h3>
+                        <div className="grid grid-cols-2 gap-y-2">
+                            <span className="text-[10px] font-bold text-slate-400">Department</span>
+                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.department}</span>
+                            <span className="text-[10px] font-bold text-slate-400">Registered On</span>
+                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.joinDate}</span>
+                            <span className="text-[10px] font-bold text-slate-400">Residential Address</span>
+                            <span className="text-[10px] font-black uppercase text-slate-900 leading-tight">{patient.address || 'GLOBAL'}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="mb-12 border border-slate-300 p-8 rounded-xl bg-white shadow-sm">
+                    <h3 className="text-[10px] font-black uppercase text-slate-900 border-b border-slate-200 pb-2 mb-4">Chief Complaint / History Narrative</h3>
+                    <p className="text-xs font-serif italic text-slate-700 leading-relaxed uppercase">"{patient.symptoms || 'Standard clinical registration for health monitoring.'}"</p>
+                </div>
+                <div className="space-y-12">
+                    <section>
+                        <h3 className="text-[11px] font-black uppercase text-slate-900 border-l-4 border-slate-900 pl-4 mb-6">1. Recent Anthropometric Observations</h3>
+                        <div className="grid grid-cols-4 gap-6">
+                            {[
+                                { l: 'BP', v: (patient.vitals?.bp || patient.bp) || '---', u: 'mmHg' },
+                                { l: 'Sugar', v: (patient.vitals?.sugar || patient.sugar) || '---', u: 'mg/dL' },
+                                { l: 'Temp', v: (patient.vitals?.fever || patient.fever) || '---', u: '°F' },
+                                { l: 'Weight', v: (patient.vitals?.weight || patient.weight) || '---', u: 'kg' }
+                            ].map((v, i) => (
+                                <div key={i} className="border border-slate-200 p-4 rounded-lg">
+                                    <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">{v.l}</p>
+                                    <p className="text-sm font-black text-slate-900">{v.v} <small className="opacity-40">{v.u}</small></p>
+                                </div>
+                            ))}
+                        </div>
+                    </section>
+                    {(sessionData.prescriptions.length > 0 || sessionData.notes !== '') && (
+                        <section>
+                            <h3 className="text-[11px] font-black uppercase text-slate-900 border-l-4 border-slate-900 pl-4 mb-6">2. Therapeutic Management Plan</h3>
+                            <div className="border border-slate-300 p-8">
+                                {sessionData.prescriptions.length > 0 && (
+                                    <div className="mb-8">
+                                        <p className="text-[9px] font-black text-slate-400 uppercase italic mb-4">Current Medication</p>
+                                        <table className="w-full text-left">
+                                            <thead className="border-b border-slate-300">
+                                                <tr>
+                                                    <th className="py-2 text-[9px] font-black uppercase">Drug</th>
+                                                    <th className="py-2 text-[9px] font-black uppercase">Dosage</th>
+                                                    <th className="py-2 text-[9px] font-black uppercase">Frequency</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {sessionData.prescriptions.map((p, i) => (
+                                                    <tr key={i} className="border-b border-slate-100 last:border-0 italic">
+                                                        <td className="py-3 text-[10px] font-bold">{p.name}</td>
+                                                        <td className="py-3 text-[10px] font-black">{p.dosage}</td>
+                                                        <td className="py-3 text-[10px] font-bold text-slate-500">{p.frequency}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                                {sessionData.notes && (
+                                    <div className="p-4 bg-slate-50 border-l-4 border-slate-300">
+                                        <p className="text-[9px] font-black text-slate-400 uppercase italic mb-2">Physician Notes</p>
+                                        <p className="text-xs font-medium leading-relaxed italic text-slate-600 font-serif">{sessionData.notes}</p>
+                                    </div>
+                                )}
+                            </div>
+                        </section>
+                    )}
+                </div>
+                <div className="mt-32 pt-12 border-t border-slate-100 flex justify-between items-end">
+                    <div className="space-y-4">
+                        <div className="w-32 h-32 bg-slate-50 border border-slate-200 flex items-center justify-center opacity-30">
+                            <span className="text-[10px] font-black uppercase rotate-45 text-slate-300">Official Stamp</span>
+                        </div>
+                    </div>
+                    <div className="text-right space-y-4">
+                        <div className="w-56 h-[1px] bg-slate-900 ml-auto"></div>
+                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-900">Dr. Assigned Practitioner</p>
+                        <p className="text-[9px] font-bold tracking-tighter text-slate-400 italic">Electronic Medical Record Ref: MED-MDH-449x</p>
+                    </div>
+                </div>
+            </div>
+            <PrescriptionDetailsModal
+                prescription={viewingPrescription}
+                onClose={() => setViewingPrescription(null)}
+            />
+
+            <AddPrescriptionModal
+                isOpen={showAddPrescriptionModal}
+                onClose={() => setShowAddPrescriptionModal(false)}
+                onSave={(newPres) => {
+                    const updatedPrescriptions = [newPres, ...(patient.prescriptions || [])];
+                    const updatedPatient = { ...patient, prescriptions: updatedPrescriptions };
+                    setPatient(updatedPatient);
+                    updatePatient(patient.id, { prescriptions: updatedPrescriptions });
+                    addPrescriptionFromPatientProfile(updatedPatient, newPres);
+                }}
+            />
+            <AddReportModal
+                isOpen={showAddReportModal}
+                onClose={() => setShowAddReportModal(false)}
+                onSave={(newRep) => {
+                    const updatedReports = [newRep, ...(patient.reports || [])];
+                    const updatedPatient = { ...patient, reports: updatedReports };
+                    setPatient(updatedPatient);
+                    updatePatient(patient.id, { reports: updatedReports });
+                }}
+            />
+            <AddFollowUpModal
+                isOpen={showAddFollowUpModal}
+                onClose={() => setShowAddFollowUpModal(false)}
+                patientName={patient.name}
+                onSave={(newFU) => {
+                    const updatedFU = [newFU, ...(patient.followUps || [])];
+                    const updatedPatient = { ...patient, followUps: updatedFU };
+                    setPatient(updatedPatient);
+                    updatePatient(patient.id, { followUps: updatedFU });
+                }}
+            />
+            <AddReferralModal
+                isOpen={showAddReferralModal}
+                onClose={() => setShowAddReferralModal(false)}
+                currentPatientName={patient.name}
+                currentReferringDoctor={patient.doctorName || ''}
+                onSave={(newRef) => {
+                    const updatedRef = [newRef, ...(patient.referrals || [])];
+                    const updatedPatient = { ...patient, referrals: updatedRef };
+                    setPatient(updatedPatient);
+                    updatePatient(patient.id, { referrals: updatedRef });
+                    const pushed = createReferralFromPatientProfile(updatedPatient, newRef);
+                    if (!pushed) {
+                        // Fallback: ensure central referrals feed always receives this record.
+                        createReferral({
+                            id: `PREF__${updatedPatient.id}__${newRef.id || Date.now()}`,
+                            from: newRef.referringDoctor || updatedPatient.doctorName || 'Dr. Assigned',
+                            fromSpec: updatedPatient.doctorSpeciality || updatedPatient.department || 'General Medicine',
+                            fav: 'av-blue',
+                            to: newRef.doctorName || 'Dr. Specialist',
+                            toSpec: newRef.specialization || 'Specialist',
+                            tav: 'av-teal',
+                            patient: updatedPatient.name || newRef.patientName || 'Patient',
+                            patMeta: `${updatedPatient.gender ? updatedPatient.gender[0] : ''}${updatedPatient.age ? ` • ${updatedPatient.age} yrs` : ''}`.trim(),
+                            pav: 'av-green',
+                            reason: newRef.reason || 'Referral requested',
+                            status: newRef.status || 'PENDING',
+                            date: newRef.date
+                        });
+                    }
+                }}
+            />
+            <AddBillModal
+                isOpen={showAddBillModal}
+                onClose={() => setShowAddBillModal(false)}
+                patient={patient}
+                onSave={(newBill) => {
+                    const updatedBills = [newBill, ...(patient.bills || [])];
+                    const updatedPatient = { ...patient, bills: updatedBills };
+                    setPatient(updatedPatient);
+                    updatePatient(patient.id, { bills: updatedBills });
+                    addInvoice(billToBillingInvoice(updatedPatient, newBill));
+                }}
+            />
+
+            <ReportDetailsModal
+                report={viewingReport}
+                onClose={() => setViewingReport(null)}
+            />
+        </div>
+    );
+};
+
+const formatFrequency = (freq) => {
+    const f = freq.toLowerCase();
+    if (f.includes('once')) return '1-0-0';
+    if (f.includes('twice')) return '1-0-1';
+    if (f.includes('thrice')) return '1-1-1';
+    return freq;
+};
+
+const PrescriptionDetailsModal = ({ prescription, onClose }) => {
+    if (!prescription) return null;
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[450px] rounded-[32px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+                <div className="bg-[#2ab5b5] p-6 text-white relative flex justify-between items-start">
+                    <div className="flex flex-col gap-1.5 pt-1">
+                        <div className="flex items-center gap-2 font-black text-lg tracking-tight">
+                            <FileText size={18} />
+                            Prescription Details
+                        </div>
+                        <p className="text-[9px] uppercase tracking-[0.15em] font-black text-emerald-50">
+                            {new Date(prescription.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })} • {prescription.doctorName}
+                        </p>
+                    </div>
+                    <button onClick={onClose} className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0">
+                        <X size={14} />
+                    </button>
+                </div>
+
+                <div className="p-6">
+                    <p className="text-[10px] font-black text-[#1a6b8a] uppercase tracking-widest mb-4 pl-1">MEDICINES & SCHEDULE</p>
+                    <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+                        {prescription.medicines.map((med, i) => (
+                            <div key={i} className="border border-slate-100 rounded-2xl p-4 flex items-center justify-between shadow-sm">
+                                <div>
+                                    <h4 className="font-black text-[13px] text-[#1E293B]">
+                                        {med.name} {med.dosage && <span className="font-bold text-slate-500 text-xs">{med.dosage}</span>}
+                                    </h4>
+                                    <div className="flex items-center gap-3 mt-1.5 text-[9px] uppercase font-black tracking-widest">
+                                        <span className="bg-slate-100 text-slate-500 px-2 py-0.5 rounded">{formatFrequency(med.frequency)}</span>
+                                        <span className="text-slate-400">{med.duration}</span>
+                                    </div>
+                                </div>
+                                <div className="text-[10px] font-black text-[#2ab5b5] uppercase tracking-widest text-right whitespace-nowrap pl-4">
+                                    {med.instructions}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                    {prescription.notes && (
+                        <div className="mt-4 p-4 bg-amber-50 rounded-2xl border border-amber-100">
+                            <p className="text-[10px] font-black text-amber-600 uppercase tracking-widest mb-1">Notes / Instructions</p>
+                            <p className="text-xs font-bold text-amber-800 italic">{prescription.notes}</p>
+                        </div>
+                    )}
+                </div>
+
+                <div className="p-6 pt-2">
+                    <button onClick={onClose} className="w-full py-4 rounded-2xl border-2 border-slate-100 font-black text-[#1E293B] text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-colors shadow-sm active:scale-95">
+                        CLOSE DETAILS
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const AddPrescriptionModal = ({ isOpen, onClose, onSave }) => {
+    const [medicines, setMedicines] = useState([]);
+    const [notes, setNotes] = useState('');
+    const [activeEditId, setActiveEditId] = useState(null);
+    const [suggestions, setSuggestions] = useState([]);
+
+    const addMedicine = (name = '') => {
+        setMedicines([...medicines, {
+            id: Date.now(),
+            name,
+            dosage: '',
+            frequency: 'Twice a day',
+            duration: '5 Days',
+            instructions: 'After food'
+        }]);
+    };
+
+    const updateMedicine = (id, field, value) => {
+        setMedicines(medicines.map(m => m.id === id ? { ...m, [field]: value } : m));
+    };
+
+    const removeMedicine = (id) => {
+        setMedicines(medicines.filter(m => m.id !== id));
+    };
+
+    const handleSave = () => {
+        if (medicines.length === 0) return alert('Add at least one medicine');
+        onSave({
+            id: `PS-${Date.now()}`,
+            date: new Date().toISOString().split('T')[0],
+            doctorName: 'Dr. Practitioner',
+            medicines,
+            notes
+        });
+        onClose();
+    };
+
+    if (!isOpen) return null;
+
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[800px] rounded-[40px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+                <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                    <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 bg-brand-gradient text-white rounded-2xl flex items-center justify-center">
+                            <Plus size={24} />
+                        </div>
+                        <h3 className="text-xl font-black text-slate-900">Add New Prescription</h3>
+                    </div>
+                    <button onClick={onClose} className="p-2 text-slate-400 hover:text-rose-500 transition-colors">
+                        <X size={24} />
+                    </button>
+                </div>
+
+                <div className="p-8 overflow-y-auto max-h-[70vh] space-y-10">
+                    <div className="space-y-6">
+                        <div className="flex items-center justify-between">
+                            <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Medicines</h4>
+                        </div>
+
+                        <div className="space-y-4 font-bold">
+                            {medicines.length === 0 ? (
+                                <button onClick={() => addMedicine()} className="w-full py-8 border-2 border-dashed border-slate-100 rounded-[28px] text-slate-300 font-bold hover:border-brand-start hover:text-brand-start transition-all">
+                                    + Add First Medicine
+                                </button>
+                            ) : (
+                                medicines.map((med, idx) => (
+                                    <div key={med.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-3 mb-3 flex flex-col md:flex-row md:items-end gap-3 transition-all hover:border-slate-300 shadow-sm group">
+                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-x-3 gap-y-4 flex-grow">
+                                            <div className="md:col-span-3 space-y-1.5 relative">
+                                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Medicine Name</label>
+                                                <input
+                                                    value={med.name}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        updateMedicine(med.id, 'name', val);
+                                                        setActiveEditId(med.id);
+                                                        if (val.length > 1) {
+                                                            setSuggestions(MEDICINES_LIST.filter(m => m.toLowerCase().includes(val.toLowerCase())));
+                                                        } else {
+                                                            setSuggestions([]);
+                                                        }
+                                                    }}
+                                                    placeholder="e.g. Amoxicillin"
+                                                    className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-brand-start shadow-sm"
+                                                />
+                                                {activeEditId === med.id && suggestions.length > 0 && (
+                                                    <div className="absolute top-full left-0 right-0 z-[250] bg-white border border-slate-200 rounded-xl mt-1 shadow-2xl overflow-hidden max-h-40 overflow-y-auto w-full">
+                                                        {suggestions.map(s => (
+                                                            <button
+                                                                key={s}
+                                                                onClick={() => {
+                                                                    updateMedicine(med.id, 'name', s);
+                                                                    setSuggestions([]);
+                                                                    setActiveEditId(null);
+                                                                }}
+                                                                className="w-full text-left px-4 py-2 text-xs font-bold hover:bg-slate-50 border-b border-slate-50 last:border-0"
+                                                            >
+                                                                {s}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <div className="md:col-span-2 space-y-1.5">
+                                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Dosage</label>
+                                                <input value={med.dosage} onChange={(e) => updateMedicine(med.id, 'dosage', e.target.value)} placeholder="e.g. 500mg" className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-brand-start shadow-sm" />
+                                            </div>
+                                            <div className="md:col-span-2 space-y-1.5">
+                                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Frequency</label>
+                                                <select value={med.frequency} onChange={(e) => updateMedicine(med.id, 'frequency', e.target.value)} className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-[11px] font-bold outline-none focus:border-brand-start cursor-pointer shadow-sm">
+                                                    <option>Once a day</option><option>Twice a day</option><option>Thrice a day</option>
+                                                </select>
+                                            </div>
+                                            <div className="md:col-span-2 space-y-1.5">
+                                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Duration</label>
+                                                <input value={med.duration} onChange={(e) => updateMedicine(med.id, 'duration', e.target.value)} placeholder="5 Days" className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-brand-start shadow-sm" />
+                                            </div>
+                                            <div className="md:col-span-3 space-y-1.5">
+                                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Instructions</label>
+                                                <select value={med.instructions} onChange={(e) => updateMedicine(med.id, 'instructions', e.target.value)} className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-[11px] font-bold outline-none focus:border-brand-start cursor-pointer shadow-sm">
+                                                    <option>After food</option><option>Before food</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <button
+                                            onClick={() => removeMedicine(med.id)}
+                                            className="w-full md:w-10 h-10 shrink-0 md:mb-[2px] flex items-center justify-center rounded-xl bg-white border border-slate-200 text-slate-400 hover:text-rose-500 hover:border-rose-200 hover:bg-rose-50 transition-all opacity-100 md:opacity-50 md:group-hover:opacity-100"
+                                        >
+                                            <X size={16} />
+                                        </button>
+                                    </div>
+                                ))
+                            )}
+                            {medicines.length > 0 && (
+                                <button onClick={() => addMedicine()} className="flex items-center gap-2 text-[11px] font-black text-brand-start uppercase tracking-widest mt-2 hover:underline">
+                                    <Plus size={14} /> Add Another Medicine
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-8">
+                        <div className="space-y-4">
+                            <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Notes / Advice</label>
+                            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm font-medium italic resize-none" placeholder="Enter clinical notes..." />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-4 bg-slate-50/50">
+                    <button onClick={onClose} className="px-8 py-3 text-slate-500 font-black text-[11px] uppercase tracking-widest">Cancel</button>
+                    <button onClick={handleSave} className="bg-brand-gradient text-white px-10 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-brand-start/20 hover:scale-105 transition-all">Save Prescription</button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// --- HELPER COMPONENTS ---
+
+const VitalInput = ({ label, val, unit, isEdit, onChange, color, icon }) => {
+    const colorTheme = {
+        rose: {
+            card: 'bg-rose-50/60 border-rose-100 hover:border-rose-200',
+            iconWrap: 'text-rose-500',
+            value: 'text-rose-700',
+            unit: 'text-rose-400',
+            inputFocus: 'focus:border-rose-300'
+        },
+        violet: {
+            card: 'bg-violet-50/60 border-violet-100 hover:border-violet-200',
+            iconWrap: 'text-violet-500',
+            value: 'text-violet-700',
+            unit: 'text-violet-400',
+            inputFocus: 'focus:border-violet-300'
+        },
+        amber: {
+            card: 'bg-amber-50/70 border-amber-100 hover:border-amber-200',
+            iconWrap: 'text-amber-500',
+            value: 'text-amber-700',
+            unit: 'text-amber-500',
+            inputFocus: 'focus:border-amber-300'
+        },
+        teal: {
+            card: 'bg-teal-50/70 border-teal-100 hover:border-teal-200',
+            iconWrap: 'text-teal-500',
+            value: 'text-teal-700',
+            unit: 'text-teal-500',
+            inputFocus: 'focus:border-teal-300'
+        },
+        brand: {
+            card: 'bg-slate-50 border-slate-100 hover:border-slate-300',
+            iconWrap: 'text-slate-400 group-hover:text-slate-900',
+            value: 'text-slate-950',
+            unit: 'text-slate-500',
+            inputFocus: 'focus:border-brand-start'
+        }
+    };
+
+    const t = colorTheme[color] || colorTheme.brand;
+
+    return (
+        <div className={`border-2 rounded-3xl p-5 flex flex-col gap-1.5 transition-all shadow-sm group ${isEdit ? 'border-brand-start bg-brand-start/5' : t.card}`}>
+            <div className="flex items-center justify-between mb-1">
+                <p className="text-[9px] font-black text-slate-400 uppercase tracking-[0.15em]">{label}</p>
+                <div className={`${t.iconWrap} transition-colors`}>{icon}</div>
+            </div>
+            <div className="flex items-baseline gap-2">
+                {isEdit ? (
+                    <input
+                        value={val || ''}
+                        onChange={(e) => onChange(e.target.value)}
+                        className={`w-full bg-white border-2 border-slate-200 rounded-xl px-3 py-2 text-base font-black text-slate-900 outline-none shadow-inner ${t.inputFocus}`}
+                    />
+                ) : (
+                    <span className="text-3xl font-black tracking-tighter text-slate-950">{val || '---'}</span>
+                )}
+                <span className="text-[11px] font-black uppercase tracking-tighter text-slate-900">{unit}</span>
+            </div>
+        </div>
+    );
+};
+
+const VitalMini = ({ label, value, icon, sub, isEditing, onChange }) => (
+    <div className={`bg-white rounded-[24px] p-5 border ${isEditing ? 'border-brand-start bg-brand-start/5' : 'border-[#E2E8F0]'} shadow-sm flex flex-col gap-1 group transition-all`}>
+        <div className="flex items-center justify-between mb-2">
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all ${isEditing ? 'bg-brand-start text-white' : 'bg-slate-50 text-slate-400 group-hover:bg-brand-start group-hover:text-white'}`}>
+                {icon}
+            </div>
+            <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest">{sub}</span>
+        </div>
+        <p className="text-[10px] font-black uppercase tracking-[0.1em] text-[#94A3B8]">{label}</p>
+        {isEditing ? (
+            <input
+                value={value || ''}
+                onChange={(e) => onChange(e.target.value)}
+                className="text-lg font-black text-slate-900 bg-white border border-slate-100 rounded-lg px-2 py-1 outline-none w-full shadow-inner"
+            />
+        ) : (
+            <p className="text-lg font-black text-[#1E293B] tracking-tight">{value || '---'}</p>
+        )}
+    </div>
+);
+
+const ExpandableSection = ({ id, label, icon, color, isOpen, onToggle, children }) => (
+    <div className={`bg-white rounded-[24px] border ${isOpen ? 'border-brand-start shadow-xl shadow-brand-start/5' : 'border-[#E2E8F0]'} overflow-hidden transition-all duration-300`}>
+        <button
+            onClick={onToggle}
+            className={`w-full flex items-center justify-between p-6 px-8 transition-colors ${isOpen ? 'bg-slate-50/50' : 'hover:bg-slate-50'}`}
+        >
+            <div className="flex items-center gap-5">
+                <div className={`w-12 h-12 rounded-2xl ${color} flex items-center justify-center shadow-inner`}>
+                    {icon}
+                </div>
+                <h3 className="text-base font-black text-[#1E293B] tracking-tight">{label}</h3>
+            </div>
+            <div className={`text-slate-400 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`}>
+                <ChevronDown size={24} />
+            </div>
+        </button>
+        {isOpen && (
+            <div className="p-8 border-t border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+                {children}
+            </div>
+        )}
+    </div>
+);
+
+// --- FORMS ---
+
+const PrescriptionForm = ({ data, onUpdate }) => {
+    const [search, setSearch] = useState('');
+    const [matches, setMatches] = useState([]);
+    const [activeEditId, setActiveEditId] = useState(null);
+
+    useEffect(() => {
+        if (search.length > 1) {
+            setMatches(MEDICINES_LIST.filter(m => m.toLowerCase().includes(search.toLowerCase())));
+        } else {
+            setMatches([]);
+        }
+    }, [search]);
+
+    const addMed = (name = '') => {
+        const nuovo = [...data, {
+            id: Date.now(),
+            name: name,
+            dosage: '',
+            frequency: 'Twice a day',
+            duration: '',
+            instructions: 'After food'
+        }];
+        onUpdate(nuovo);
+        setSearch('');
+        setMatches([]);
+    };
+
+    const updateMed = (id, field, val) => {
+        onUpdate(data.map(m => m.id === id ? { ...m, [field]: val } : m));
+    };
+
+    const removeMed = (id) => {
+        onUpdate(data.filter(m => m.id !== id));
+    };
+
+    return (
+        <div className="space-y-8">
+            {/* Med Search / Add Section */}
+            <div className="flex items-center justify-between border-b border-slate-50 pb-4">
+                <h4 className="text-[11px] font-black text-brand-start uppercase tracking-widest italic">Medication List</h4>
+                <button
+                    onClick={() => addMed()}
+                    className="flex items-center gap-2 bg-brand-start/5 text-brand-start px-4 py-2 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-brand-start hover:text-white transition-all shadow-sm"
+                >
+                    <Plus size={14} /> Add Medicine
+                </button>
+            </div>
+
+            <div className="space-y-4">
+                {data.length === 0 ? (
+                    <div className="text-center py-10 border-2 border-dashed border-slate-100 rounded-[32px] text-slate-300 font-bold text-sm italic">
+                        No medications added. Click "Add Medicine" or search above.
+                    </div>
+                ) : (
+                    data.map((med, index) => (
+                        <div key={med.id} className="bg-slate-50 border border-slate-200 rounded-[28px] p-6 space-y-5 hover:bg-white hover:border-brand-start/30 transition-all shadow-sm group">
+                            <div className="flex items-center justify-between">
+                                <span className="w-8 h-8 rounded-full bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-xs border border-brand-start/10">0{index + 1}</span>
+                                <button onClick={() => removeMed(med.id)} className="p-2 text-slate-300 hover:text-rose-500 transition-colors"><Trash2 size={18} /></button>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                                {/* Medicine Name with Autocomplete */}
+                                <div className="space-y-2 lg:col-span-2 relative">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Medicine Name *</label>
+                                    <input
+                                        value={med.name}
+                                        onChange={(e) => {
+                                            updateMed(med.id, 'name', e.target.value);
+                                            setSearch(e.target.value);
+                                            setActiveEditId(med.id);
+                                        }}
+                                        placeholder="Search or type medicine name..."
+                                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-[13px] font-bold text-[#1E293B] outline-none focus:border-brand-start transition-all"
+                                    />
+                                    {activeEditId === med.id && matches.length > 0 && (
+                                        <div className="absolute top-full left-0 right-0 z-50 bg-white border border-slate-200 rounded-xl mt-1 shadow-2xl overflow-hidden max-h-[160px] overflow-y-auto">
+                                            {matches.map((m) => (
+                                                <button
+                                                    key={m}
+                                                    onClick={() => {
+                                                        updateMed(med.id, 'name', m);
+                                                        setMatches([]);
+                                                        setActiveEditId(null);
+                                                    }}
+                                                    className="w-full text-left p-3 text-xs font-bold text-slate-600 hover:bg-brand-start/5 hover:text-brand-start border-b border-slate-50 last:border-0"
+                                                >
+                                                    {m}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Dosage */}
+                                <div className="space-y-2">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Dosage</label>
+                                    <input
+                                        value={med.dosage}
+                                        onChange={(e) => updateMed(med.id, 'dosage', e.target.value)}
+                                        placeholder="e.g. 1 Tablet / 5ml"
+                                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-[13px] font-bold text-[#1E293B] outline-none focus:border-brand-start transition-all"
+                                    />
+                                </div>
+
+                                {/* Frequency */}
+                                <div className="space-y-2">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Frequency</label>
+                                    <select
+                                        value={med.frequency}
+                                        onChange={(e) => updateMed(med.id, 'frequency', e.target.value)}
+                                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-[13px] font-bold text-[#1E293B] outline-none focus:border-brand-start transition-all appearance-none"
+                                    >
+                                        <option>Once a day</option>
+                                        <option>Twice a day</option>
+                                        <option>Thrice a day</option>
+                                        <option>Morning only</option>
+                                        <option>Night only</option>
+                                        <option>Every 4 hours</option>
+                                    </select>
+                                </div>
+
+                                {/* Duration */}
+                                <div className="space-y-2">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Duration</label>
+                                    <input
+                                        value={med.duration}
+                                        onChange={(e) => updateMed(med.id, 'duration', e.target.value)}
+                                        placeholder="e.g. 5 Days / 1 Week"
+                                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-[13px] font-bold text-[#1E293B] outline-none focus:border-brand-start transition-all"
+                                    />
+                                </div>
+
+                                {/* Instructions */}
+                                <div className="space-y-2">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Instructions</label>
+                                    <select
+                                        value={med.instructions}
+                                        onChange={(e) => updateMed(med.id, 'instructions', e.target.value)}
+                                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-[13px] font-bold text-[#1E293B] outline-none focus:border-brand-start transition-all appearance-none"
+                                    >
+                                        <option>After food</option>
+                                        <option>Before food</option>
+                                        <option>With food</option>
+                                        <option>Empty stomach</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    ))
+                )}
+            </div>
+
+            {/* Additional Details Section */}
+            <div className="pt-6 border-t border-slate-100 flex flex-col gap-6">
+                <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Additional Details</h4>
+                <div className="space-y-3">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">Notes / Advice</label>
+                    <textarea
+                        rows={4}
+                        placeholder="Provide summary advice or dietary instructions for the patient..."
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-6 text-sm font-bold text-[#1E293B] outline-none placeholder:text-slate-300 resize-none font-medium italic shadow-inner"
+                    />
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const ReportCard = ({ report, onView }) => (
+    <div className="bg-slate-50/50 border border-slate-100 rounded-[20px] p-5 flex items-center justify-between hover:border-slate-200 transition-colors">
+        <div className="flex items-center gap-10">
+            <div className="w-28 pl-2">
+                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">DATE</p>
+                <p className="font-black text-[#1E293B] text-[13px]">{new Date(report.date).toLocaleDateString('en-GB')}</p>
+            </div>
+            <div className="w-px h-10 bg-slate-200"></div>
+            <div>
+                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">DOCUMENT NAME</p>
+                <p className="font-black text-[#1E293B] text-[13px]">{report.name}</p>
+            </div>
+        </div>
+        <button
+            onClick={onView}
+            className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-8 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95"
+        >
+            VIEW
+        </button>
+    </div>
+);
+
+const ReportDetailsModal = ({ report, onClose }) => {
+    const [showFullImage, setShowFullImage] = useState(false);
+    if (!report) return null;
+    const preview = report.preview;
+    const isPdf = /\.pdf$/i.test(report.name);
+    const showPdfViewer = isPdf && !!preview;
+    const isImageExt = report.name.match(/\.(jpe?g|png|gif|webp)$/i) != null;
+    const showImageViewer =
+        !isPdf &&
+        !!preview &&
+        (isImageExt || (typeof preview === 'string' && preview.startsWith('data:image')));
+
+    const downloadReport = () => {
+        if (!preview) return;
+        const link = document.createElement('a');
+        link.href = preview;
+        link.download = report.name;
+        link.rel = 'noopener';
+        link.click();
+    };
+
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div
+                className={`bg-white w-full rounded-[32px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300 ${showPdfViewer ? 'max-w-[min(768px,calc(100vw-2rem))]' : 'max-w-[450px]'
+                    }`}
+            >
+                <div className="bg-[#2ab5b5] p-6 text-white relative flex justify-between items-start">
+                    <div className="flex items-center gap-2 font-black text-lg tracking-tight pt-1">
+                        <FileSearch size={18} />
+                        Report Details
+                    </div>
+                    <button onClick={onClose} className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0">
+                        <X size={14} />
+                    </button>
+                    <div className="absolute top-[60px] left-6">
+                        <p className="text-[9px] uppercase tracking-[0.15em] font-black text-emerald-50">
+                            {report.date} • VID RECORDS
+                        </p>
+                    </div>
+                </div>
+
+                <div className="p-8 pt-10">
+                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-[24px] p-8 flex flex-col items-center justify-center text-center shadow-inner mb-6">
+                        {showPdfViewer ? (
+                            <div className="w-full h-[min(420px,50vh)] rounded-xl bg-slate-100 mb-4 overflow-hidden border-2 border-white shadow-sm">
+                                <iframe title={report.name} src={preview} className="w-full h-full border-0 bg-white" />
+                            </div>
+                        ) : showImageViewer ? (
+                            <div
+                                onClick={() => preview && setShowFullImage(true)}
+                                className={`w-full h-48 rounded-xl bg-slate-100 mb-4 overflow-hidden border-2 border-white shadow-sm flex items-center justify-center relative ${preview ? 'cursor-zoom-in group/img' : ''}`}
+                            >
+                                {preview ? (
+                                    <>
+                                        <img
+                                            src={preview}
+                                            alt={report.name}
+                                            className="w-full h-full object-contain transition-transform duration-500 group-hover/img:scale-105"
+                                        />
+                                        <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/10 transition-colors flex items-center justify-center opacity-0 group-hover/img:opacity-100">
+                                            <div className="bg-white/90 p-2 rounded-lg text-slate-900 shadow-xl">
+                                                <ExternalLink size={16} />
+                                            </div>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="text-slate-400 font-bold italic text-xs flex flex-col items-center gap-2">
+                                        <Camera size={24} />
+                                        <span>Image Preview<br />{report.name}</span>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center border border-slate-100 shadow-sm text-[#2ab5b5] mb-4">
+                                <FileSearch size={28} />
+                            </div>
+                        )}
+                        <h4 className="font-black text-[#1E293B] text-[15px] mb-1">{report.name}</h4>
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">• {report.size}</p>
+                    </div>
+
+                    <div className="mb-6">
+                        <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-2 pl-1">RADIOLOGIST / LAB REMARKS</p>
+                        <div className="bg-slate-50 rounded-2xl p-5 border border-slate-100">
+                            <p className="text-xs font-bold text-slate-500 italic">"No specific remarks provided for this report."</p>
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={downloadReport}
+                        disabled={!preview}
+                        className="w-full py-4 rounded-2xl bg-[#2ab5b5] font-black text-white text-[11px] uppercase tracking-widest shadow-lg shadow-[#2ab5b5]/30 hover:scale-[1.02] active:scale-95 transition-all mb-3 disabled:opacity-40 disabled:pointer-events-none"
+                    >
+                        DOWNLOAD HIGH-RES REPORT
+                    </button>
+
+                    <button onClick={onClose} className="w-full py-4 rounded-2xl border-2 border-slate-100 font-black text-[#1E293B] text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-colors shadow-sm active:scale-95">
+                        CLOSE DETAILS
+                    </button>
+                </div>
+            </div>
+
+            {/* FULL SIZE IMAGE LIGHTBOX */}
+            {showFullImage && preview && showImageViewer && (
+                <div className="fixed inset-0 z-[300] bg-slate-950/90 backdrop-blur-xl flex flex-col items-center justify-center animate-in fade-in duration-300">
+                    <div className="absolute top-6 right-6 flex items-center gap-4">
+                        <button
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                const link = document.createElement('a');
+                                link.href = preview;
+                                link.download = report.name;
+                                link.click();
+                            }}
+                            className="bg-white/10 hover:bg-white/20 text-white p-3 rounded-full transition-colors flex items-center gap-2 text-[10px] font-black uppercase tracking-widest px-6"
+                        >
+                            <Download size={16} /> Download
+                        </button>
+                        <button
+                            onClick={(e) => { e.stopPropagation(); setShowFullImage(false); }}
+                            className="bg-white/10 hover:bg-rose-500 text-white p-3 rounded-full transition-colors"
+                        >
+                            <X size={24} />
+                        </button>
+                    </div>
+                    <div className="w-full h-full p-10 flex items-center justify-center" onClick={() => setShowFullImage(false)}>
+                        <img
+                            src={preview}
+                            alt={report.name}
+                            className="max-w-full max-h-[85vh] object-contain animate-in zoom-in-95 duration-500 shadow-2xl rounded-lg"
+                        />
+                    </div>
+                    <div className="absolute bottom-10 left-1/2 -translate-x-1/2 bg-black/40 backdrop-blur-md px-8 py-3 rounded-full border border-white/10">
+                        <p className="text-white font-black text-[12px] uppercase tracking-widest">{report.name}</p>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
+
+const AddReportModal = ({ isOpen, onClose, onSave }) => {
+    const fileInputRef = useRef(null);
+    const [isDragging, setIsDragging] = useState(false);
+
+    if (!isOpen) return null;
+
+    const handleFileUpload = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const persistedPreview = await readReportFilePreview(file);
+        onSave({
+            id: `REP-${Date.now()}`,
+            name: file.name,
+            size: (file.size / 1024 / 1024).toFixed(1) + ' MB',
+            type: 'Laboratory',
+            date: new Date().toISOString().split('T')[0],
+            preview: persistedPreview || URL.createObjectURL(file)
+        });
+        onClose();
+        e.target.value = '';
+    };
+
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[600px] rounded-[40px] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-300">
+                <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                    <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 bg-amber-500 text-white rounded-2xl flex items-center justify-center">
+                            <Plus size={24} />
+                        </div>
+                        <h3 className="text-xl font-black text-slate-900">Add Medical Report</h3>
+                    </div>
+                    <button onClick={onClose} className="p-2 text-slate-400 hover:text-rose-500 transition-colors">
+                        <X size={24} />
+                    </button>
+                </div>
+
+                <div className="p-10 space-y-8">
+                    {/* Drag and Drop Area */}
+                    <div
+                        onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                        onDragLeave={() => setIsDragging(false)}
+                        onDrop={(e) => { e.preventDefault(); setIsDragging(false); /* Handle drop */ }}
+                        className={`border-4 border-dashed rounded-[32px] p-12 text-center transition-all cursor-pointer ${isDragging ? 'border-brand-start bg-brand-start/5' : 'border-slate-100 hover:border-slate-200'}`}
+                        onClick={() => fileInputRef.current.click()}
+                    >
+                        <div className="w-20 h-20 bg-slate-50 rounded-3xl flex items-center justify-center mx-auto mb-6 text-slate-400">
+                            <Upload size={32} />
+                        </div>
+                        <h4 className="text-lg font-black text-slate-700 mb-2">Drag & Drop or Click</h4>
+                        <p className="text-xs font-bold text-slate-400">Upload PDF, JPG or DICOM reports (Max 15MB)</p>
+                        <input type="file" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-6">
+                        <button className="flex items-center justify-center gap-3 bg-slate-100 hover:bg-slate-200 p-5 rounded-2xl transition-all group">
+                            <Camera size={20} className="text-slate-500 group-hover:text-brand-start" />
+                            <span className="text-[11px] font-black uppercase tracking-widest text-slate-600">Scan Capture</span>
+                        </button>
+                        <button onClick={() => fileInputRef.current.click()} className="flex items-center justify-center gap-3 bg-slate-100 hover:bg-slate-200 p-5 rounded-2xl transition-all group">
+                            <FileSearch size={20} className="text-slate-500 group-hover:text-brand-start" />
+                            <span className="text-[11px] font-black uppercase tracking-widest text-slate-600">Browse Files</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div className="p-8 bg-slate-50 border-t border-slate-100 text-center">
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Reports are encrypted & stored securely</p>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const ReferralCard = ({ referral, patientName }) => (
+    <div className="bg-white border border-slate-100 rounded-[32px] p-8 space-y-6 hover:shadow-lg transition-all group overflow-hidden relative">
+        <div className="flex items-start justify-between">
+            <div className="flex items-center gap-5">
+                <div className="w-16 h-16 bg-rose-50 rounded-3xl flex flex-col items-center justify-center text-rose-600 border border-rose-100 shadow-inner">
+                    <Share2 size={24} />
+                    <span className="text-[8px] font-black uppercase mt-1">Referral</span>
+                </div>
+                <div>
+                    <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
+                        {patientName}
+                        <span className="text-slate-300">→</span>
+                        <span className="text-rose-600">{referral.doctorName}</span>
+                    </h3>
+                    <div className="flex items-center gap-3 mt-1">
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                            {referral.specialization} • {new Date(referral.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                        </p>
+                        <span className="w-1 h-1 bg-slate-200 rounded-full" />
+                        <p className="text-[9px] font-black text-rose-500 bg-rose-50 px-2 py-0.5 rounded-md uppercase">By {referral.referringDoctor}</p>
+                    </div>
+                </div>
+            </div>
+            <button className="p-3 text-slate-300 hover:text-rose-500 hover:bg-rose-50 rounded-2xl transition-all">
+                <ArrowRight size={20} />
+            </button>
+        </div>
+
+        <div className="bg-slate-50 p-6 rounded-[28px] border-l-4 border-rose-400 relative">
+            <p className="text-[10px] font-black text-rose-600 uppercase tracking-widest mb-3">Clinical Objective</p>
+            <p className="text-sm font-medium italic text-slate-600 leading-relaxed">"{referral.reason}"</p>
+        </div>
+    </div>
+);
+
+const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, currentReferringDoctor }) => {
+    const [formData, setFormData] = useState({
+        patientName: currentPatientName || '',
+        referringDoctor: currentReferringDoctor || '',
+        doctorName: '',
+        specialization: '',
+        reason: '',
+        date: new Date().toISOString().split('T')[0]
+    });
+
+    const [doctorInput, setDoctorInput] = useState('');
+    const [referringDoctorInput, setReferringDoctorInput] = useState(currentReferringDoctor || '');
+    const [patientInput, setPatientInput] = useState(currentPatientName || '');
+
+    const [doctorSuggestions, setDoctorSuggestions] = useState([]);
+    const [referringDoctorSuggestions, setReferringDoctorSuggestions] = useState([]);
+    const [patientSuggestions, setPatientSuggestions] = useState([]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        setFormData({
+            patientName: currentPatientName || '',
+            referringDoctor: currentReferringDoctor || '',
+            doctorName: '',
+            specialization: '',
+            reason: '',
+            date: new Date().toISOString().split('T')[0]
+        });
+        setPatientInput(currentPatientName || '');
+        setReferringDoctorInput(currentReferringDoctor || '');
+        setDoctorInput('');
+        setDoctorSuggestions([]);
+        setReferringDoctorSuggestions([]);
+        setPatientSuggestions([]);
+    }, [isOpen, currentPatientName, currentReferringDoctor]);
+
+    const DOCTORS_DATA = [
+        { name: 'Dr. Sarah Wilson', spec: 'Neurologist' },
+        { name: 'Dr. Michael Chen', spec: 'Endocrinologist' },
+        { name: 'Dr. Rajesh Shah', spec: 'Cardiologist' },
+        { name: 'Dr. Priya Mehta', spec: 'Dermatologist' },
+        { name: 'Dr. Amit Patel', spec: 'Oncologist' }
+    ];
+
+    const PATIENTS_DATA = getPatientList().map(p => ({ name: p.name, id: p.id }));
+
+    if (!isOpen) return null;
+
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[550px] max-h-[90vh] rounded-[48px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+                <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                    <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 bg-rose-600 text-white rounded-2xl flex items-center justify-center">
+                            <Share2 size={24} />
+                        </div>
+                        <div>
+                            <h3 className="text-xl font-black text-slate-900">Create Clinical Referral</h3>
+                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Advanced Outreach Module</p>
+                        </div>
+                    </div>
+                    <button onClick={onClose} className="p-2 text-slate-400 hover:text-rose-500 transition-colors">
+                        <X size={24} />
+                    </button>
+                </div>
+
+                <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar pb-16">
+                    {/* Patient Autocomplete */}
+                    <div className="space-y-2 relative z-[220]">
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Select Patient</label>
+                        <div className="relative">
+                            <input
+                                value={patientInput}
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setPatientInput(val);
+                                    if (val.length > 0) {
+                                        setPatientSuggestions(PATIENTS_DATA.filter(p => p.name.toLowerCase().includes(val.toLowerCase())));
+                                    } else setPatientSuggestions([]);
+                                }}
+                                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
+                                placeholder="Type patient name..."
+                            />
+                            {patientSuggestions.length > 0 && (
+                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                                    <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                                        {patientSuggestions.map(p => (
+                                            <button
+                                                key={p.id}
+                                                onClick={() => {
+                                                    setPatientInput(p.name);
+                                                    setFormData({ ...formData, patientName: p.name });
+                                                    setPatientSuggestions([]);
+                                                }}
+                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
+                                            >
+                                                <span className="font-black text-slate-700 group-hover:text-rose-600 transition-colors">{p.name}</span>
+                                                <span className="text-[9px] text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg uppercase tracking-wider font-black">{p.id}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Referring Doctor Autocomplete */}
+                    <div className="space-y-2 relative z-[215]">
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referring Doctor (Issuer)</label>
+                        <div className="relative">
+                            <input
+                                value={referringDoctorInput}
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setReferringDoctorInput(val);
+                                    if (val.length > 0) {
+                                        setReferringDoctorSuggestions(DOCTORS_DATA.filter(d => d.name.toLowerCase().includes(val.toLowerCase())));
+                                    } else setReferringDoctorSuggestions([]);
+                                }}
+                                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
+                                placeholder="Search referring doctor..."
+                            />
+                            {referringDoctorSuggestions.length > 0 && (
+                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                                    <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                                        {referringDoctorSuggestions.map(d => (
+                                            <button
+                                                key={d.name}
+                                                onClick={() => {
+                                                    setReferringDoctorInput(d.name);
+                                                    setFormData({ ...formData, referringDoctor: d.name });
+                                                    setReferringDoctorSuggestions([]);
+                                                }}
+                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
+                                            >
+                                                <span className="font-black text-slate-700 group-hover:text-rose-600 transition-colors">{d.name}</span>
+                                                <span className="text-[9px] text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg uppercase tracking-wider font-black">{d.spec}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Doctor Autocomplete (Referred To) */}
+                    <div className="space-y-2 relative z-[210]">
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referred To (Specialist)</label>
+                        <div className="relative">
+                            <input
+                                value={doctorInput}
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setDoctorInput(val);
+                                    if (val.length > 0) {
+                                        setDoctorSuggestions(DOCTORS_DATA.filter(d => d.name.toLowerCase().includes(val.toLowerCase()) || d.spec.toLowerCase().includes(val.toLowerCase())));
+                                    } else setDoctorSuggestions([]);
+                                }}
+                                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
+                                placeholder="Search doctor or specialty..."
+                            />
+                            {doctorSuggestions.length > 0 && (
+                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                                    <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                                        {doctorSuggestions.map(d => (
+                                            <button
+                                                key={d.name}
+                                                onClick={() => {
+                                                    setDoctorInput(d.name);
+                                                    setFormData({ ...formData, doctorName: d.name, specialization: d.spec });
+                                                    setDoctorSuggestions([]);
+                                                }}
+                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
+                                            >
+                                                <span className="font-black text-slate-700 group-hover:text-rose-600 transition-colors">{d.name}</span>
+                                                <span className="text-[9px] text-rose-600 bg-rose-50 px-2.5 py-1 rounded-lg uppercase tracking-wider font-black">{d.spec}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="space-y-3">
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Reason for Referral</label>
+                        <textarea
+                            rows={3}
+                            value={formData.reason}
+                            onChange={e => setFormData({ ...formData, reason: e.target.value })}
+                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-6 text-sm font-medium italic outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm resize-none"
+                            placeholder="Explain the clinical necessity..."
+                        />
+                    </div>
+
+                    <div className="space-y-6 relative z-[200]">
+                        <div className="space-y-2">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referral Date</label>
+                            <input type="date" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-xs font-black outline-none focus:border-rose-400 transition-all shadow-sm" />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-3 bg-slate-50/50">
+                    <button onClick={onClose} className="px-6 py-3 text-slate-500 font-bold text-[11px] uppercase tracking-widest">Cancel</button>
+                    <button
+                        onClick={() => {
+                            if (!formData.doctorName || !formData.patientName || !formData.referringDoctor) return;
+                            onSave({ ...formData, id: `REF-${Date.now()}` });
+                            onClose();
+                        }}
+                        disabled={!formData.doctorName || !formData.patientName || !formData.referringDoctor}
+                        className="bg-rose-600 disabled:opacity-50 text-white px-10 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-rose-600/20 hover:scale-105 active:scale-95 transition-all"
+                    >
+                        Issue Referral
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const BillCard = ({ bill }) => (
+    <div className="bg-white border border-slate-100 rounded-[32px] p-8 space-y-6 hover:shadow-lg transition-all group overflow-hidden relative">
+        <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+                <div className="w-14 h-14 bg-emerald-50 rounded-2xl flex items-center justify-center border border-emerald-100 text-emerald-600 shadow-sm">
+                    <ReceiptText size={24} />
+                </div>
+                <div>
+                    <h4 className="font-black text-slate-900 text-lg leading-tight">{bill.title || 'Clinical Invoice'}</h4>
+                    <div className="flex items-center gap-2 mt-1">
+                        <span className="text-[9px] font-black text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg uppercase tracking-widest">#{bill.id}</span>
+                        <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg ${bill.status === 'Paid' ? 'bg-emerald-100 text-emerald-600' : 'bg-rose-100 text-rose-600'}`}>
+                            {bill.status}
+                        </span>
+                    </div>
+                    {bill.doctorName && (
+                        <p className="text-[10px] font-bold text-slate-500 mt-1">{bill.doctorName}</p>
+                    )}
+                    {bill.paymentMode === 'Split' && Array.isArray(bill.splitPayments) && bill.splitPayments.length > 0 ? (
+                        <p className="text-[10px] font-black text-[#2ab5b5] uppercase tracking-wider mt-1">
+                            Split: {bill.splitPayments.map((s) => `${s.mode} ₹${Number(s.amount).toFixed(0)}`).join(' · ')}
+                        </p>
+                    ) : bill.paymentMode ? (
+                        <p className="text-[10px] font-bold text-slate-400 mt-1 uppercase tracking-wider">Paid via {bill.paymentMode}</p>
+                    ) : null}
+                </div>
+            </div>
+            <div className="text-right">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{new Date(bill.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                <p className="text-xl font-black text-slate-900 mt-1">₹{bill.total.toFixed(2)}</p>
+            </div>
+        </div>
+
+        <div className="bg-slate-50 p-6 rounded-[28px] space-y-3">
+            {(bill.items || []).map((item, idx) => (
+                <div key={idx} className="flex justify-between items-center text-xs font-bold">
+                    <span className="text-slate-500">{item.desc}</span>
+                    <span className="text-slate-900 tracking-tight">₹{(parseFloat(item.price) || 0).toFixed(2)}</span>
+                </div>
+            ))}
+        </div>
+    </div>
+);
+
+const buildInvoiceDefaults = (p) => {
+    const doc =
+        (p && (p.doctorName || p.attendingDoctor || p.primaryDoctor)) ||
+        'Dr. Assigned';
+    return {
+        doctorName: doc,
+        hospitalName: (p && (p.hospitalName || p.clinicName)) || 'Medoho Health Clinic',
+        address: (p && p.address) || 'Sector 12, Gandhinagar, Gujarat 382012',
+        phone: (p && (p.hospitalPhone || p.emergencyContact)) || '+91 9876500000',
+        patientName: (p && p.name) || '',
+        patientPhone: (p && p.phone) || '',
+        patientEmail: (p && p.email) || '',
+        patientAge: p && p.age !== undefined && p.age !== null ? String(p.age) : '',
+        patientGender: (p && p.gender) || 'Male',
+        items: [{ type: 'Consultation Fees', desc: 'General Consultation', price: '500' }],
+        paymentMode: 'Cash',
+        splitFirstAmount: '',
+        splitFirstMode: 'Cash',
+        splitSecondMode: 'UPI'
+    };
+};
+
+const AddBillModal = ({ isOpen, onClose, onSave, patient }) => {
+    const [invoiceData, setInvoiceData] = useState(() => buildInvoiceDefaults(patient));
+
+    useEffect(() => {
+        if (isOpen && patient) {
+            setInvoiceData(buildInvoiceDefaults(patient));
+        }
+    }, [isOpen, patient?.id]);
+
+    const total = invoiceData.items.reduce((sum, item) => sum + (parseFloat(item.price) || 0), 0);
+
+    const splitFirstNum = parseFloat(invoiceData.splitFirstAmount) || 0;
+    const splitSecondNum = Math.round((total - splitFirstNum) * 100) / 100;
+    const splitValid =
+        invoiceData.paymentMode !== 'Split' ||
+        (total > 0 && splitFirstNum > 0 && splitSecondNum > 0 && Math.abs(splitFirstNum + splitSecondNum - total) < 0.02);
+
+    const FEE_TYPES = ['Consultation Fees', 'Lab Test', 'Procedure', 'Pharmacy', 'Other'];
+    const SPLIT_MODE_OPTIONS = ['Cash', 'Card', 'UPI'];
+    const PAYMENT_MODES = [
+        { id: 'Cash', icon: <Wallet size={20} />, label: 'Cash' },
+        { id: 'Card', icon: <CreditCard size={20} />, label: 'Card' },
+        { id: 'UPI', icon: <Smartphone size={20} />, label: 'UPI' },
+        { id: 'Split', icon: <LayoutGrid size={20} />, label: 'Split' }
+    ];
+
+    if (!isOpen) return null;
+
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[700px] max-h-[92vh] rounded-[48px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+                {/* MODAL HEADER */}
+                <div className="p-8 pb-10 border-b border-slate-100 bg-[#2ab5b5] text-white relative flex justify-between items-start">
+                    <div>
+                        <h3 className="text-2xl font-black tracking-tight">Invoice details</h3>
+                        <p className="text-[11px] font-black uppercase tracking-widest text-[#e2f9f9] mt-1">New patient invoice</p>
+                    </div>
+                    <div className="flex items-center gap-4">
+                        <div className="flex gap-1.5 pt-2">
+                            <div className="w-2.5 h-2.5 rounded-full bg-white opacity-40"></div>
+                            <div className="w-2.5 h-2.5 rounded-full bg-white"></div>
+                        </div>
+                        <button onClick={onClose} className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0">
+                            <X size={20} />
+                        </button>
+                    </div>
+                </div>
+
+                <div className="p-8 space-y-8 overflow-y-auto custom-scrollbar flex-1 bg-white">
+                    {/* CLINIC / DOCTOR SECTION */}
+                    <div className="bg-white border border-slate-100 rounded-[32px] p-8 shadow-sm space-y-6">
+                        <div className="flex items-center gap-3 mb-2">
+                            <div className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center text-[#2ab5b5] border border-slate-100 shadow-sm">
+                                <Building2 size={20} />
+                            </div>
+                            <h4 className="font-black text-slate-800 text-[13px] uppercase tracking-widest">Hospital / Doctor details</h4>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-5">
+                            <div className="space-y-2">
+                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Doctor Name</label>
+                                <input value={invoiceData.doctorName} onChange={e => setInvoiceData({ ...invoiceData, doctorName: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" />
+                            </div>
+                            <div className="space-y-2">
+                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Hospital Name</label>
+                                <input value={invoiceData.hospitalName} onChange={e => setInvoiceData({ ...invoiceData, hospitalName: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" />
+                            </div>
+                        </div>
+                        <div className="space-y-2">
+                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Address</label>
+                            <input value={invoiceData.address} onChange={e => setInvoiceData({ ...invoiceData, address: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" />
+                        </div>
+                        <div className="grid grid-cols-2 gap-5">
+                            <div className="space-y-2">
+                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Phone</label>
+                                <input value={invoiceData.phone} onChange={e => setInvoiceData({ ...invoiceData, phone: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* PATIENT SECTION */}
+                    <div className="bg-white border border-slate-100 rounded-[32px] p-8 shadow-sm space-y-6">
+                        <div className="flex items-center gap-3 mb-2">
+                            <div className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center text-[#2ab5b5] border border-slate-100 shadow-sm">
+                                <User size={20} />
+                            </div>
+                            <h4 className="font-black text-slate-800 text-[13px] uppercase tracking-widest">Patient details</h4>
+                        </div>
+
+                        <div className="space-y-2">
+                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Full Name *</label>
+                            <input value={invoiceData.patientName} onChange={e => setInvoiceData({ ...invoiceData, patientName: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" placeholder="Patient full name" />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-5">
+                            <div className="space-y-2">
+                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Phone *</label>
+                                <input value={invoiceData.patientPhone} onChange={e => setInvoiceData({ ...invoiceData, patientPhone: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" placeholder="+91 XXXXXXXXXX" />
+                            </div>
+                            <div className="space-y-2">
+                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Email</label>
+                                <input value={invoiceData.patientEmail} onChange={e => setInvoiceData({ ...invoiceData, patientEmail: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" placeholder="email@example.com" />
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-5">
+                            <div className="space-y-2">
+                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Age</label>
+                                <input value={invoiceData.patientAge} onChange={e => setInvoiceData({ ...invoiceData, patientAge: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" placeholder="Age in years" />
+                            </div>
+                            <div className="space-y-2">
+                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Gender</label>
+                                <select
+                                    value={invoiceData.patientGender}
+                                    onChange={e => setInvoiceData({ ...invoiceData, patientGender: e.target.value })}
+                                    className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all appearance-none"
+                                >
+                                    <option value="Male">Male</option>
+                                    <option value="Female">Female</option>
+                                    <option value="Other">Other</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* FEE DETAILS SECTION */}
+                    <div className="bg-white border border-slate-100 rounded-[32px] p-8 shadow-sm space-y-6">
+                        <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center text-[#2ab5b5] border border-slate-100 shadow-sm">
+                                    <ReceiptText size={20} />
+                                </div>
+                                <h4 className="font-black text-slate-800 text-[13px] uppercase tracking-widest">Fee details</h4>
+                            </div>
+                            <button
+                                onClick={() => setInvoiceData({ ...invoiceData, items: [...invoiceData.items, { type: 'Consultation Fees', desc: '', price: '' }] })}
+                                className="flex items-center gap-2 text-[10px] font-black text-[#2ab5b5] uppercase tracking-widest bg-emerald-50 px-4 py-2 rounded-xl hover:bg-emerald-100 transition-colors"
+                            >
+                                <Plus size={14} /> Add fee
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-4 px-2 mb-2">
+                            <div className="col-span-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Fee Type</div>
+                            <div className="col-span-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Description</div>
+                            <div className="col-span-3 text-[9px] font-black text-slate-400 uppercase tracking-widest">Amount (₹)</div>
+                        </div>
+
+                        <div className="space-y-3">
+                            {invoiceData.items.map((item, idx) => (
+                                <div key={idx} className="grid grid-cols-12 gap-3 items-center group">
+                                    <div className="col-span-4">
+                                        <select
+                                            value={item.type}
+                                            onChange={e => {
+                                                const newItems = [...invoiceData.items];
+                                                newItems[idx].type = e.target.value;
+                                                setInvoiceData({ ...invoiceData, items: newItems });
+                                            }}
+                                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-4 py-3 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] appearance-none"
+                                        >
+                                            {FEE_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
+                                        </select>
+                                    </div>
+                                    <div className="col-span-4">
+                                        <input
+                                            value={item.desc}
+                                            onChange={e => {
+                                                const newItems = [...invoiceData.items];
+                                                newItems[idx].desc = e.target.value;
+                                                setInvoiceData({ ...invoiceData, items: newItems });
+                                            }}
+                                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-4 py-3 text-xs font-bold text-slate-700 outline-none focus:border-[#2ab5b5]"
+                                            placeholder="Description..."
+                                        />
+                                    </div>
+                                    <div className="col-span-3">
+                                        <input
+                                            type="number"
+                                            value={item.price}
+                                            onChange={e => {
+                                                const newItems = [...invoiceData.items];
+                                                newItems[idx].price = e.target.value;
+                                                setInvoiceData({ ...invoiceData, items: newItems });
+                                            }}
+                                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-4 py-3 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] text-right"
+                                            placeholder="0"
+                                        />
+                                    </div>
+                                    <div className="col-span-1 flex justify-center">
+                                        <button
+                                            onClick={() => setInvoiceData({ ...invoiceData, items: invoiceData.items.filter((_, i) => i !== idx) })}
+                                            className="text-slate-300 hover:text-rose-500 transition-colors"
+                                        >
+                                            <Trash2 size={16} />
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* PAYMENT MODE GRID */}
+                        <div className="pt-6 border-t border-slate-100 space-y-4">
+                            <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Payment Mode</h4>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+                                {PAYMENT_MODES.map((mode) => (
+                                    <button
+                                        key={mode.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setInvoiceData((prev) => {
+                                                if (mode.id === 'Split') {
+                                                    const t = prev.items.reduce(
+                                                        (s, it) => s + (parseFloat(it.price) || 0),
+                                                        0
+                                                    );
+                                                    const half = t > 0 ? (t / 2).toFixed(2) : '';
+                                                    return {
+                                                        ...prev,
+                                                        paymentMode: 'Split',
+                                                        splitFirstAmount: half
+                                                    };
+                                                }
+                                                return { ...prev, paymentMode: mode.id };
+                                            });
+                                        }}
+                                        className={`flex flex-col items-center justify-center p-3 sm:p-4 rounded-2xl border-2 transition-all gap-2 ${invoiceData.paymentMode === mode.id ? 'border-[#2ab5b5] bg-[#2ab5b5]/5 text-[#2ab5b5]' : 'border-slate-100 bg-white text-slate-400 hover:border-slate-200'}`}
+                                    >
+                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${invoiceData.paymentMode === mode.id ? 'bg-[#2ab5b5] text-white' : 'bg-slate-50 text-slate-400'}`}>
+                                            {mode.icon}
+                                        </div>
+                                        <span className="text-[10px] font-black uppercase tracking-wider">{mode.label}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            {invoiceData.paymentMode === 'Split' && (
+                                <div className="rounded-2xl border border-[#2ab5b5]/30 bg-[#2ab5b5]/5 p-5 space-y-4">
+                                    <p className="text-[10px] font-black text-slate-600 uppercase tracking-widest">
+                                        Split total ₹{total.toFixed(2)} — part 2 updates automatically
+                                    </p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <div className="space-y-2">
+                                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-0.5">Part 1 amount (₹)</label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                value={invoiceData.splitFirstAmount}
+                                                onChange={(e) =>
+                                                    setInvoiceData({
+                                                        ...invoiceData,
+                                                        splitFirstAmount: e.target.value
+                                                    })
+                                                }
+                                                className="w-full bg-white border-2 border-slate-100 rounded-xl px-4 py-3 text-xs font-black text-slate-800 outline-none focus:border-[#2ab5b5]"
+                                            />
+                                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-0.5">Via</label>
+                                            <select
+                                                value={invoiceData.splitFirstMode}
+                                                onChange={(e) =>
+                                                    setInvoiceData({
+                                                        ...invoiceData,
+                                                        splitFirstMode: e.target.value
+                                                    })
+                                                }
+                                                className="w-full bg-white border-2 border-slate-100 rounded-xl px-4 py-3 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5]"
+                                            >
+                                                {SPLIT_MODE_OPTIONS.map((m) => (
+                                                    <option key={m} value={m}>
+                                                        {m}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-0.5">Part 2 (₹)</label>
+                                            <input
+                                                readOnly
+                                                value={splitSecondNum >= 0 ? splitSecondNum.toFixed(2) : '0.00'}
+                                                className="w-full bg-slate-100 border-2 border-slate-100 rounded-xl px-4 py-3 text-xs font-black text-slate-600"
+                                            />
+                                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-0.5">Via</label>
+                                            <select
+                                                value={invoiceData.splitSecondMode}
+                                                onChange={(e) =>
+                                                    setInvoiceData({
+                                                        ...invoiceData,
+                                                        splitSecondMode: e.target.value
+                                                    })
+                                                }
+                                                className="w-full bg-white border-2 border-slate-100 rounded-xl px-4 py-3 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5]"
+                                            >
+                                                {SPLIT_MODE_OPTIONS.map((m) => (
+                                                    <option key={m} value={m}>
+                                                        {m}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+                                    {!splitValid && total > 0 && (
+                                        <p className="text-xs font-bold text-rose-600">
+                                            Set part 1 so both amounts are greater than zero and add up to ₹
+                                            {total.toFixed(2)}.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* TOTAL AMOUNT BANNER */}
+                        <div className="bg-[#2ab5b5] p-6 rounded-[28px] flex items-center justify-between text-white shadow-lg shadow-[#2ab5b5]/20 animate-in slide-in-from-bottom-2">
+                            <span className="text-sm font-black uppercase tracking-[0.2em]">Total amount</span>
+                            <span className="text-2xl font-black">₹{total.toLocaleString()}</span>
+                        </div>
+                    </div>
+
+                    <div className="text-center py-4">
+                        <p className="text-[10px] font-black text-slate-300 uppercase tracking-[0.2em]">Powered by Medoho</p>
+                    </div>
+                </div>
+
+                <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-6 bg-slate-50/50">
+                    <button onClick={onClose} className="text-slate-500 font-black text-[11px] uppercase tracking-widest hover:text-slate-700">Back</button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (total === 0) return;
+                            if (invoiceData.paymentMode === 'Split' && !splitValid) {
+                                window.alert(
+                                    'Split payment: enter part 1 so part 1 + part 2 equals the invoice total and both are greater than zero.'
+                                );
+                                return;
+                            }
+                            const splitPayments =
+                                invoiceData.paymentMode === 'Split'
+                                    ? [
+                                        { mode: invoiceData.splitFirstMode, amount: splitFirstNum },
+                                        { mode: invoiceData.splitSecondMode, amount: splitSecondNum }
+                                    ]
+                                    : undefined;
+                            onSave({
+                                id: `INV-${Date.now().toString().slice(-6)}`,
+                                title: invoiceData.items[0]?.desc || 'Clinical Invoice',
+                                date: new Date().toISOString(),
+                                total,
+                                items: invoiceData.items.map((i) => ({
+                                    desc: `${i.type}: ${i.desc}`,
+                                    price: i.price
+                                })),
+                                status: 'Paid',
+                                paymentMode: invoiceData.paymentMode,
+                                doctorName: invoiceData.doctorName,
+                                hospitalName: invoiceData.hospitalName,
+                                ...(splitPayments ? { splitPayments } : {})
+                            });
+                            onClose();
+                        }}
+                        disabled={invoiceData.paymentMode === 'Split' && !splitValid}
+                        className="bg-[#2ab5b5] disabled:opacity-50 disabled:pointer-events-none text-white px-10 py-5 rounded-[24px] font-black text-[12px] uppercase tracking-widest shadow-xl shadow-[#2ab5b5]/30 hover:scale-105 active:scale-95 transition-all flex items-center gap-3"
+                    >
+                        <Check size={18} /> Generate Invoice
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const FollowUpCard = ({ followup }) => (
+    <div className="bg-slate-50 border border-slate-100 rounded-[32px] p-6 flex items-center justify-between group hover:border-indigo-100 hover:bg-white hover:shadow-lg hover:shadow-indigo-500/5 transition-all duration-300">
+        <div className="flex items-center gap-6">
+            <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center border border-slate-100 shadow-sm text-indigo-600 group-hover:scale-110 transition-transform">
+                {followup.type === 'Video Consultation' ? <Video size={24} /> : <User size={24} />}
+            </div>
+            <div>
+                <h4 className="font-black text-slate-900 text-base">{followup.reason || 'Regular Follow-up'}</h4>
+                <div className="flex items-center gap-3 mt-1.5 font-bold tracking-tight">
+                    <span className="flex items-center gap-1.5 text-xs text-indigo-600">
+                        <Calendar size={14} />
+                        {new Date(followup.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                    </span>
+                    <span className="text-slate-200">|</span>
+                    <span className="flex items-center gap-1.5 text-xs text-slate-500">
+                        <Clock size={14} /> {followup.time}
+                    </span>
+                    <span className="text-slate-200">|</span>
+                    <span className="text-[10px] text-slate-400 uppercase tracking-widest bg-slate-100 px-2 py-0.5 rounded-md">{followup.type}</span>
+                </div>
+            </div>
+        </div>
+        <button className="w-10 h-10 rounded-xl bg-white border border-slate-100 flex items-center justify-center text-slate-400 hover:text-indigo-600 hover:border-indigo-200 transition-all opacity-0 group-hover:opacity-100 translate-x-4 group-hover:translate-x-0">
+            <ArrowRight size={18} />
+        </button>
+    </div>
+);
+
+const AddFollowUpModal = ({ isOpen, onClose, onSave, patientName }) => {
+    const timeSlots = Array.from({ length: 24 * 4 }, (_, i) => {
+        const hour = String(Math.floor(i / 4)).padStart(2, '0');
+        const minute = String((i % 4) * 15).padStart(2, '0');
+        return `${hour}:${minute}`;
+    });
+    const now = new Date();
+    const roundedMinutes = Math.floor(now.getMinutes() / 15) * 15;
+    const defaultTime = `${String(now.getHours()).padStart(2, '0')}:${String(roundedMinutes).padStart(2, '0')}`;
+
+    const [formData, setFormData] = useState({
+        date: new Date().toISOString().split('T')[0],
+        time: defaultTime,
+        type: 'In Person',
+        reason: ''
+    });
+
+    if (!isOpen) return null;
+
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[500px] rounded-[48px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+                <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                    <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 bg-indigo-600 text-white rounded-2xl flex items-center justify-center">
+                            <Calendar size={24} />
+                        </div>
+                        <div>
+                            <h3 className="text-xl font-black text-slate-900">Schedule Follow-up</h3>
+                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{patientName} • New Appointment</p>
+                        </div>
+                    </div>
+                    <button onClick={onClose} className="p-2 text-slate-400 hover:text-rose-500 transition-colors">
+                        <X size={24} />
+                    </button>
+                </div>
+
+                <div className="p-10 space-y-8">
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Schedule Date</label>
+                            <input type="date" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold outline-none focus:border-indigo-500" />
+                        </div>
+                        <div className="space-y-2">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Time</label>
+                            <select
+                                value={formData.time}
+                                onChange={e => setFormData({ ...formData, time: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold outline-none focus:border-indigo-500"
+                            >
+                                {timeSlots.map((slot) => (
+                                    <option key={slot} value={slot}>
+                                        {slot}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div className="space-y-3">
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Consultation Mode</label>
+                        <div className="flex p-1.5 bg-slate-100 rounded-2xl gap-2">
+                            {['In Person', 'Video Consultation'].map((type) => (
+                                <button
+                                    key={type}
+                                    onClick={() => setFormData({ ...formData, type })}
+                                    className={`flex-1 py-3.5 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all duration-300 ${formData.type === type ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                                >
+                                    {type}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="space-y-2">
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Reason for Follow-up</label>
+                        <textarea
+                            rows={3}
+                            value={formData.reason}
+                            onChange={e => setFormData({ ...formData, reason: e.target.value })}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm font-medium outline-none focus:border-indigo-500 resize-none"
+                            placeholder="Enter follow-up reason or notes..."
+                        />
+                    </div>
+                </div>
+
+                <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-3 bg-slate-50/50">
+                    <button onClick={onClose} className="px-6 py-3 text-slate-500 font-bold text-[11px] uppercase tracking-widest">Cancel</button>
+                    <button
+                        onClick={() => {
+                            onSave({ ...formData, id: `SCH-${Date.now()}` });
+                            onClose();
+                        }}
+                        className="bg-indigo-600 text-white px-8 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-indigo-600/20 hover:scale-[1.02] active:scale-95 transition-all"
+                    >
+                        Schedule Follow-up
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const FollowUpForm = ({ data, onUpdate }) => {
+    return (
+        <div className="space-y-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div className="space-y-3">
+                    <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1.5 block">Next Visit Date</label>
+                    <input
+                        type="date"
+                        value={data?.date || ''}
+                        onChange={(e) => onUpdate({ ...data, date: e.target.value })}
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl py-4 px-6 text-sm font-bold text-[#1E293B] outline-none"
+                    />
+                </div>
+                <div className="space-y-3">
+                    <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1.5 block">Session Mode</label>
+                    <div className="flex gap-4">
+                        <button className="flex-1 bg-white border-2 border-slate-100 rounded-2xl py-3 font-black text-[10px] uppercase tracking-widest text-slate-400 hover:border-brand-start hover:text-brand-start transition-all">Physical</button>
+                        <button className="flex-1 bg-white border-2 border-slate-100 rounded-2xl py-3 font-black text-[10px] uppercase tracking-widest text-slate-400 hover:border-brand-start hover:text-brand-start transition-all">Tele-Consult</button>
+                    </div>
+                </div>
+            </div>
+            <div className="space-y-6">
+                <div className="space-y-3">
+                    <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1.5 block">Reason for Next Follow-up</label>
+                    <input
+                        placeholder="E.g. Review lab results, post-op check, routine monitoring..."
+                        value={data?.reason || ''}
+                        onChange={(e) => onUpdate({ ...data, reason: e.target.value })}
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl py-4 px-6 text-sm font-bold text-[#1E293B] outline-none"
+                    />
+                </div>
+                <div className="space-y-3">
+                    <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1.5 block">Special Instructions / Advice</label>
+                    <textarea
+                        rows={4}
+                        value={data?.advice || ''}
+                        onChange={(e) => onUpdate({ ...data, advice: e.target.value })}
+                        placeholder="E.g. Fasting required for blood work, continue current meds..."
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-6 text-sm font-bold text-[#1E293B] outline-none placeholder:text-slate-300 shadow-inner resize-none font-medium italic"
+                    />
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default PatientProfilePage;

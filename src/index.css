@@ -1,0 +1,90 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');
+@import "tailwindcss";
+@import "./styles/globals.css";
+
+/* Global theme overrides for settings-driven dark mode */
+body.theme-dark {
+  background: #0b1220;
+  color: #e5e7eb;
+}
+
+body.theme-dark,
+body.theme-dark #root {
+  background-color: #0b1220 !important;
+}
+
+body.theme-dark .bg-white {
+  background-color: #111827 !important;
+}
+
+body.theme-dark .text-\[\#1E293B\] {
+  color: #e5e7eb !important;
+}
+
+body.theme-dark .text-\[\#64748B\] {
+  color: #94a3b8 !important;
+}
+
+body.theme-dark .border-\[\#E2E8F0\] {
+  border-color: #334155 !important;
+}
+
+/* Better readability for common utility combinations */
+body.theme-dark .bg-\[\#F8FAFC\],
+body.theme-dark .bg-slate-50,
+body.theme-dark .bg-slate-100 {
+  background-color: #0f172a !important;
+}
+
+body.theme-dark .text-slate-900,
+body.theme-dark .text-slate-800,
+body.theme-dark .text-slate-700,
+body.theme-dark .text-\[\#475569\] {
+  color: #e2e8f0 !important;
+}
+
+body.theme-dark .text-slate-600,
+body.theme-dark .text-slate-500,
+body.theme-dark .text-slate-400,
+body.theme-dark .text-\[\#94A3B8\] {
+  color: #94a3b8 !important;
+}
+
+body.theme-dark .border-slate-100,
+body.theme-dark .border-slate-200,
+body.theme-dark .border-slate-300 {
+  border-color: #334155 !important;
+}
+
+/* Forms and controls */
+body.theme-dark input,
+body.theme-dark select,
+body.theme-dark textarea {
+  background-color: #0f172a !important;
+  color: #e5e7eb !important;
+  border-color: #334155 !important;
+}
+
+body.theme-dark input::placeholder,
+body.theme-dark textarea::placeholder {
+  color: #64748b !important;
+}
+
+/* Tables, rows, and dropdown-like surfaces */
+body.theme-dark table thead tr {
+  background-color: #111827 !important;
+}
+
+body.theme-dark table tbody tr:hover {
+  background-color: #1e293b !important;
+}
+
+/* Links and focus visibility */
+body.theme-dark a {
+  color: #67e8f9;
+}
+
+body.theme-dark *:focus-visible {
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+}
