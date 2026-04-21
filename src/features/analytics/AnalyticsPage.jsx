@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Chart from 'chart.js/auto';
 import ExcelJS from 'exceljs';
 
@@ -21,7 +21,15 @@ const scopedCSS = `
 
 .analytics-page .ftabs { display:flex;gap:3px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:3px;box-shadow:var(--shadow); }
 .analytics-page .ftabs button { padding:6px 13px;border-radius:7px;border:none;font-size:11px;font-weight:700;font-family:'Sora',sans-serif;cursor:pointer;transition:all .22s;color:var(--sub);background:transparent; }
-.analytics-page .ftabs button.on { background:var(--b);color:#fff;box-shadow:0 2px 10px rgba(26,107,138,.35); }
+.analytics-page .ftabs button.on { background:linear-gradient(135deg,#1a6b8a 0%, #2ab5b5 100%);color:#fff;box-shadow:0 4px 14px rgba(26,107,138,.35); }
+.analytics-page .hdr-range { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.analytics-page .custom-range { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; background:#fff; border:1px solid var(--border); border-radius:10px; padding:4px 10px; box-shadow:var(--shadow); }
+.analytics-page .custom-range label { font-size:10px; font-weight:800; color:var(--sub); text-transform:uppercase; letter-spacing:.06em; }
+.analytics-page .custom-range input[type="date"] {
+  padding:6px 10px; border:1px solid var(--border); border-radius:8px; font-size:11px; font-weight:700; font-family:'Sora',sans-serif;
+  color:var(--txt); background:#f8fafc; min-height:32px;
+}
+.analytics-page .custom-range input[type="date"]:focus { outline:none; border-color:#2ab5b5; box-shadow:0 0 0 3px rgba(42,181,181,.2); }
 
 .analytics-page .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
 @media(max-width:700px){.analytics-page .metrics{grid-template-columns:repeat(2,1fr)}}
@@ -47,7 +55,7 @@ const scopedCSS = `
 
 .analytics-page .itabs{display:flex;gap:2px;background:var(--bg);border-radius:8px;padding:2px;margin:8px 0 6px}
 .analytics-page .itabs button{padding:4px 10px;border-radius:6px;border:none;font-size:9.5px;font-weight:700;font-family:'Sora',sans-serif;cursor:pointer;transition:all .18s;color:var(--sub);background:transparent}
-.analytics-page .itabs button.on{background:var(--b);color:#fff;box-shadow:0 1px 6px rgba(26,107,138,.3)}
+.analytics-page .itabs button.on{background:linear-gradient(135deg,#1a6b8a 0%, #2ab5b5 100%);color:#fff;box-shadow:0 3px 10px rgba(26,107,138,.32)}
 
 .analytics-page .leg{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
 .analytics-page .leg span{display:flex;align-items:center;gap:4px;font-size:9.5px;color:var(--sub);font-weight:600}
@@ -138,6 +146,53 @@ const DATA={
       badges:{p:'▲ 22.1%',a:'▲ 14.6%',v:'▲ 6.2%',r:'▲ 31.4%'},
       types:{p:'up',a:'up',v:'up',r:'up'},mlabel:'Yearly Appts'}
   }
+};
+
+const MS_DAY = 86400000;
+
+/** Sampled series for custom calendar range (demo analytics). */
+const buildCustomRangeDataset = (startStr, endStr) => {
+  const start = new Date(`${startStr}T12:00:00`);
+  const end = new Date(`${endStr}T12:00:00`);
+  if (Number.isNaN(+start) || Number.isNaN(+end) || start > end) {
+    const w = DATA.weekly;
+    return {
+      labels: w.labels,
+      revenue: [...w.revenue],
+      appts: [...w.appts],
+      metrics: { ...w.metrics, mlabel: 'Appts (select valid dates)' },
+    };
+  }
+  const days = Math.floor((end - start) / MS_DAY) + 1;
+  const MAX_POINTS = 16;
+  const nPts = Math.min(MAX_POINTS, Math.max(2, days));
+  const labels = [];
+  const revenue = [];
+  const appts = [];
+  for (let p = 0; p < nPts; p += 1) {
+    const dayIdx = nPts <= 1 ? 0 : Math.round((p * (days - 1)) / Math.max(1, nPts - 1));
+    const d = new Date(start.getTime() + dayIdx * MS_DAY);
+    labels.push(d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }));
+    const phase = (p / Math.max(1, nPts - 1)) * Math.PI * 2;
+    revenue.push(Math.round(14 + 20 * (0.5 + 0.45 * Math.sin(phase + 0.7))));
+    appts.push(Math.round(9 + 16 * (0.55 + 0.35 * Math.cos(phase))));
+  }
+  const totalAppt = appts.reduce((a, b) => a + b, 0);
+  const totalRevK = revenue.reduce((a, b) => a + b, 0);
+  return {
+    labels,
+    revenue,
+    appts,
+    metrics: {
+      patients: Math.min(99999, Math.round(220 + totalAppt * 2.8)),
+      appts: totalAppt,
+      video: Math.round(totalAppt * 0.22),
+      revenue: `₹${Math.max(1, Math.round(totalRevK / 8))}k`,
+      badges: { p: '▲ 4.2%', a: '▲ 6.0%', v: '▲ 1.1%', r: '▲ 5.5%' },
+      types: { p: 'up', a: 'up', v: 'up', r: 'up' },
+      mlabel: 'Appts (custom range)',
+    },
+  };
 };
 
 /** Reject / cancel follow-up reasons (same set as follow-up reject modal). */
@@ -382,8 +437,8 @@ const ReasonRow = ({ r, index, selectionMode, selectedReason, onSelectReason }) 
 };
 
 /* ── CHART BUILDERS ── */
-const buildRevChart = (flt, chartsRef, canvasRef) => {
-    const d = DATA[flt];
+const buildRevChart = (dataset, chartsRef, canvasRef) => {
+    const d = dataset;
     if (chartsRef.current.rev) {
         chartsRef.current.rev.data.labels = d.labels;
         chartsRef.current.rev.data.datasets[0].data = d.revenue;
@@ -600,6 +655,22 @@ const AnalyticsPage = () => {
     const [flt, setFlt] = useState('weekly');
     const [changeFlt, setChangeFlt] = useState('weekly');
     const [pendFlt, setPendFlt] = useState('weekly');
+    const [customStart, setCustomStart] = useState(() => {
+        const d = new Date();
+        d.setDate(d.getDate() - 13);
+        return d.toISOString().slice(0, 10);
+    });
+    const [customEnd, setCustomEnd] = useState(() => new Date().toISOString().slice(0, 10));
+
+    const mainChartData = useMemo(() => {
+        if (flt !== 'custom') return DATA[flt];
+        return buildCustomRangeDataset(customStart, customEnd);
+    }, [flt, customStart, customEnd]);
+
+    const dashboardPeriodLabel = useMemo(() => {
+        if (flt !== 'custom') return flt;
+        return `${customStart} → ${customEnd}`;
+    }, [flt, customStart, customEnd]);
     const [selectedCancelReason, setSelectedCancelReason] = useState(CANCEL_REASON_OPTIONS[0]);
     const [cancelOtherDetail, setCancelOtherDetail] = useState('');
     const [previewModal, setPreviewModal] = useState({
@@ -653,7 +724,7 @@ const AnalyticsPage = () => {
                 },
                 {
                     topic: '6. Periods used in this file',
-                    description: `Main charts: "${flt}". Cancel / reason breakdown: "${changeFlt}". Pending table: "${pendFlt}".`,
+                    description: `Main charts: "${dashboardPeriodLabel}". Cancel / reason breakdown: "${changeFlt}". Pending table: "${pendFlt}".`,
                 },
                 {
                     topic: '7. Selected cancel reason at export',
@@ -715,7 +786,7 @@ const AnalyticsPage = () => {
                     value: cancelReasonExportLabel(),
                 },
                 { field: 'Reason list period (weekly / monthly / yearly)', value: changeFlt },
-                { field: 'Dashboard charts period', value: flt },
+                { field: 'Dashboard charts period', value: dashboardPeriodLabel },
                 { field: 'Pending appointments table period', value: pendFlt },
                 { field: 'Export timestamp (ISO 8601)', value: new Date().toISOString() },
                 { field: '--- All reasons (impact | share | trend | note) ---', value: '' },
@@ -773,7 +844,7 @@ const AnalyticsPage = () => {
 
     /** Every analytics export (any Export button or Full Report) fills the same sheets — full dashboard data. */
     const populateCompleteAnalyticsWorkbook = (workbook) => {
-        const m = DATA[flt].metrics;
+        const m = mainChartData.metrics;
 
         addBeginnerGuideSheet(workbook);
         addPatientCancelPlainSheet(workbook);
@@ -803,10 +874,10 @@ const AnalyticsPage = () => {
                 { header: 'Revenue (INR thousands)', key: 'revenue', width: 24 },
                 { header: 'Appointments', key: 'appts', width: 18 },
             ],
-            DATA[flt].labels.map((label, i) => ({
+            mainChartData.labels.map((label, i) => ({
                 label,
-                revenue: DATA[flt].revenue[i],
-                appts: DATA[flt].appts[i],
+                revenue: mainChartData.revenue[i],
+                appts: mainChartData.appts[i],
             }))
         );
 
@@ -939,11 +1010,11 @@ const AnalyticsPage = () => {
             value: d.cases,
             details: 'Recorded cases',
         }));
-        const revenueDetailRows = DATA[flt].labels.map((label, i) => ({
+        const revenueDetailRows = mainChartData.labels.map((label, i) => ({
             section: 'Revenue and appointments',
             name: label,
-            value: `₹${DATA[flt].revenue[i]}k`,
-            details: `${DATA[flt].appts[i]} appointments · period ${flt}`,
+            value: `₹${mainChartData.revenue[i]}k`,
+            details: `${mainChartData.appts[i]} appointments · period ${dashboardPeriodLabel}`,
         }));
         const trendKeys = Object.keys(CHANGE[changeFlt].trendData);
         const trendRows = CHANGE[changeFlt].trendLabels.map((period, i) => ({
@@ -1007,7 +1078,10 @@ const AnalyticsPage = () => {
         try {
             const workbook = new ExcelJS.Workbook();
             populateCompleteAnalyticsWorkbook(workbook);
-            await triggerWorkbookDownload(workbook, `Analytics_Data_${flt}`);
+            await triggerWorkbookDownload(
+                workbook,
+                `Analytics_Data_${flt === 'custom' ? `custom_${customStart}_${customEnd}` : flt}`
+            );
         } catch (error) {
             console.error('Failed to export analytics data', error);
         }
@@ -1017,7 +1091,10 @@ const AnalyticsPage = () => {
         try {
             const workbook = new ExcelJS.Workbook();
             populateCompleteAnalyticsWorkbook(workbook);
-            await triggerWorkbookDownload(workbook, `Analytics_Data_${flt}`);
+            await triggerWorkbookDownload(
+                workbook,
+                `Analytics_Data_${flt === 'custom' ? `custom_${customStart}_${customEnd}` : flt}`
+            );
         } catch (error) {
             console.error('Failed to export analytics workbook', error);
         }
@@ -1046,7 +1123,7 @@ const AnalyticsPage = () => {
         mcRefs.current.forEach((el, i) => animEl(el, 100 + i * 70));
         ccRefs.current.forEach((el, i) => animEl(el, 350 + i * 80));
 
-        buildRevChart(flt, chartsRef, chartRevRef);
+        buildRevChart(DATA.weekly, chartsRef, chartRevRef);
         buildDonChart(chartsRef, chartDonRef);
         buildHourChart(chartsRef, chartHourRef);
         buildDiagChart(chartsRef, chartDiagRef);
@@ -1066,7 +1143,9 @@ const AnalyticsPage = () => {
     }, []); // eslint-disable-line
 
     // Update conditional charts
-    useEffect(() => { if (chartsRef.current.rev) buildRevChart(flt, chartsRef, chartRevRef); }, [flt]);
+    useEffect(() => {
+        if (chartsRef.current.rev) buildRevChart(mainChartData, chartsRef, chartRevRef);
+    }, [mainChartData]);
     useEffect(() => { if (chartsRef.current.trend) buildTrendChart(changeFlt, chartsRef, chartTrendRef); }, [changeFlt]);
 
     useEffect(() => {
@@ -1123,7 +1202,7 @@ const AnalyticsPage = () => {
 
         const createChartConfig = () => {
             if (previewModal.chartKind === 'rev') {
-                const d = DATA[flt];
+                const d = mainChartData;
                 return {
                     type: 'line',
                     data: {
@@ -1261,9 +1340,9 @@ const AnalyticsPage = () => {
                 modalChartRef.current = null;
             }
         };
-    }, [previewModal.open, previewModal.type, previewModal.chartKind, flt]);
+    }, [previewModal.open, previewModal.type, previewModal.chartKind, mainChartData]);
 
-    const m = DATA[flt].metrics;
+    const m = mainChartData.metrics;
 
     return (
         <div className="analytics-page">
@@ -1275,12 +1354,33 @@ const AnalyticsPage = () => {
                         <h1>Analytics</h1>
                         <p>Performance overview for your practice</p>
                     </div>
-                    <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div className="hdr-range">
                         <div className="ftabs">
-                            <button className={flt === 'weekly' ? 'on' : ''} onClick={() => setFlt('weekly')}>Weekly</button>
-                            <button className={flt === 'monthly' ? 'on' : ''} onClick={() => setFlt('monthly')}>Monthly</button>
-                            <button className={flt === 'yearly' ? 'on' : ''} onClick={() => setFlt('yearly')}>Yearly</button>
+                            <button type="button" className={flt === 'weekly' ? 'on' : ''} onClick={() => setFlt('weekly')}>Weekly</button>
+                            <button type="button" className={flt === 'monthly' ? 'on' : ''} onClick={() => setFlt('monthly')}>Monthly</button>
+                            <button type="button" className={flt === 'yearly' ? 'on' : ''} onClick={() => setFlt('yearly')}>Yearly</button>
+                            <button type="button" className={flt === 'custom' ? 'on' : ''} onClick={() => setFlt('custom')}>Custom</button>
                         </div>
+                        {flt === 'custom' && (
+                            <div className="custom-range">
+                                <label htmlFor="analytics-custom-from">From</label>
+                                <input
+                                    id="analytics-custom-from"
+                                    type="date"
+                                    value={customStart}
+                                    max={customEnd}
+                                    onChange={(e) => setCustomStart(e.target.value)}
+                                />
+                                <label htmlFor="analytics-custom-to">To</label>
+                                <input
+                                    id="analytics-custom-to"
+                                    type="date"
+                                    value={customEnd}
+                                    min={customStart}
+                                    onChange={(e) => setCustomEnd(e.target.value)}
+                                />
+                            </div>
+                        )}
                     </div>
                 </div>
 

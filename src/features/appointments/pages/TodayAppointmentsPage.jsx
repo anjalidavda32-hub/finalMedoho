@@ -8,6 +8,7 @@ import {
 import ExcelJS from 'exceljs';
 import { getPatientList, normalizeConsultationType } from '../../patients/mockPatientStore';
 import { getFollowUpList } from '../../follow-ups/mockFollowUpStore';
+import { isDateInExportRange } from '../../../utils/exportDateRange';
 
 const TodayAppointmentsPage = () => {
     const navigate = useNavigate();
@@ -18,7 +19,9 @@ const TodayAppointmentsPage = () => {
     const [filterMode, setFilterMode] = useState('All');
     const [filterDate, setFilterDate] = useState('');
     const [error, setError] = useState(null);
-    const [downloadPeriod, setDownloadPeriod] = useState('All Time');
+    const [downloadPeriod, setDownloadPeriod] = useState('1m');
+    const [downloadFrom, setDownloadFrom] = useState('');
+    const [downloadTo, setDownloadTo] = useState('');
     const [showDownloadModal, setShowDownloadModal] = useState(false);
 
     const loadAppointments = () => {
@@ -102,20 +105,12 @@ const TodayAppointmentsPage = () => {
             { header: 'Email', key: 'email', width: 28 },
         ];
 
-        const now = new Date();
         const dataToExport = filteredAppointments.filter((a) => {
-            if (downloadPeriod === 'All Time') return true;
-
-            // Prefer appointmentDate for appointments export.
-            // Expected format from your forms is typically YYYY-MM-DD.
-            const d = a?.appointmentDate ? new Date(a.appointmentDate) : null;
-            if (!d || Number.isNaN(d.getTime())) return false;
-
-            const daysDiff = (now.getTime() - d.getTime()) / (1000 * 3600 * 24);
-            if (downloadPeriod === 'Weekly') return daysDiff <= 7;
-            if (downloadPeriod === 'Monthly') return daysDiff <= 30;
-            if (downloadPeriod === 'Yearly') return daysDiff <= 365;
-            return true;
+            const exportPreset =
+                downloadPeriod === 'custom'
+                    ? { value: 'custom', from: downloadFrom, to: downloadTo }
+                    : downloadPeriod;
+            return isDateInExportRange(a?.appointmentDate, exportPreset);
         });
 
         dataToExport.forEach((row) => {
@@ -147,7 +142,11 @@ const TodayAppointmentsPage = () => {
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `Medoho_Appointments_${new Date().toISOString().split('T')[0]}.xlsx`;
+        const rangeLabel =
+            downloadPeriod === 'custom' && downloadFrom && downloadTo
+                ? `${downloadFrom}_to_${downloadTo}`
+                : downloadPeriod;
+        a.download = `Medoho_Appointments_${rangeLabel}_${new Date().toISOString().split('T')[0]}.xlsx`;
         a.click();
         window.URL.revokeObjectURL(url);
         setShowDownloadModal(false);
@@ -193,55 +192,51 @@ const TodayAppointmentsPage = () => {
                             <Calendar size={16} /> Manage all patient visits and consultations
                         </p>
                     </div>
-                    <div className="flex flex-col xl:flex-row items-center gap-4">
-                        <button
-                            onClick={() => setShowDownloadModal(true)}
-                            className="bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center gap-2 hover:scale-[1.02] transition-all shadow-sm w-full xl:w-auto justify-center"
-                        >
-                            <Download size={20} /> Download Excel
-                        </button>
-                        {/* Consultation Type Toggle */}
-                        <div className="flex items-center bg-white p-2 rounded-2xl border border-[#E2E8F0] shadow-sm">
-                            <button 
-                                onClick={() => setFilterMode('All')} 
-                                className={`px-6 py-2 text-center rounded-xl transition-colors ${filterMode === 'All' ? 'bg-slate-100 shadow-sm' : 'hover:bg-slate-50'}`}
-                            >
-                                <p className={`text-[10px] font-black uppercase tracking-widest ${filterMode === 'All' ? 'text-slate-700' : 'text-slate-400'}`}>All Area</p>
-                            </button>
-                            <div className="w-[1px] h-8 bg-slate-100 mx-1"></div>
-                            <button 
-                                onClick={() => setFilterMode('In Clinic')} 
-                                className={`px-6 py-2 text-center rounded-xl transition-colors flex items-center gap-2 ${filterMode === 'In Clinic' ? 'bg-[#E8F5F3] shadow-sm border border-[#B2DFDB]' : 'hover:bg-slate-50 border border-transparent'}`}
-                            >
-                                <MapPin size={12} className={filterMode === 'In Clinic' ? 'text-[#1a6b8a]' : 'text-slate-400'} />
-                                <p className={`text-[10px] font-black uppercase tracking-widest ${filterMode === 'In Clinic' ? 'text-[#1a6b8a]' : 'text-slate-400'}`}>In Clinic</p>
-                            </button>
-                            <div className="w-[1px] h-8 bg-slate-100 mx-1"></div>
-                            <button 
-                                onClick={() => setFilterMode('Video')} 
-                                className={`px-6 py-2 text-center rounded-xl transition-colors flex items-center gap-2 ${filterMode === 'Video' ? 'bg-emerald-50 shadow-sm border border-emerald-100' : 'hover:bg-slate-50 border border-transparent'}`}
-                            >
-                                <Video size={12} className={filterMode === 'Video' ? 'text-emerald-600' : 'text-slate-400'} />
-                                <p className={`text-[10px] font-black uppercase tracking-widest ${filterMode === 'Video' ? 'text-emerald-600' : 'text-slate-400'}`}>Video</p>
-                            </button>
-                        </div>
+                    <div className="w-full md:w-auto flex flex-col items-stretch md:items-end gap-2.5">
+                        <div className="w-full md:w-auto grid grid-cols-1 lg:grid-cols-[auto_auto] gap-2.5">
+                            {/* Consultation Type Toggle */}
+                            <div className="flex flex-wrap items-center justify-center md:justify-start bg-white p-1.5 rounded-xl border border-[#E2E8F0] shadow-sm w-full">
+                                <button 
+                                    onClick={() => setFilterMode('All')} 
+                                    className={`px-3.5 sm:px-4 py-1.5 text-center rounded-lg transition-colors ${filterMode === 'All' ? 'bg-slate-100 shadow-sm' : 'hover:bg-slate-50'}`}
+                                >
+                                    <p className={`text-[10px] font-black uppercase tracking-widest ${filterMode === 'All' ? 'text-slate-700' : 'text-slate-400'}`}>All Area</p>
+                                </button>
+                                <div className="w-[1px] h-6 bg-slate-100 mx-1"></div>
+                                <button 
+                                    onClick={() => setFilterMode('In Clinic')} 
+                                    className={`px-3.5 sm:px-4 py-1.5 text-center rounded-lg transition-colors flex items-center gap-1.5 ${filterMode === 'In Clinic' ? 'bg-[#E8F5F3] shadow-sm border border-[#B2DFDB]' : 'hover:bg-slate-50 border border-transparent'}`}
+                                >
+                                    <MapPin size={11} className={filterMode === 'In Clinic' ? 'text-[#1a6b8a]' : 'text-slate-400'} />
+                                    <p className={`text-[10px] font-black uppercase tracking-widest ${filterMode === 'In Clinic' ? 'text-[#1a6b8a]' : 'text-slate-400'}`}>In Clinic</p>
+                                </button>
+                                <div className="w-[1px] h-6 bg-slate-100 mx-1"></div>
+                                <button 
+                                    onClick={() => setFilterMode('Video')} 
+                                    className={`px-3.5 sm:px-4 py-1.5 text-center rounded-lg transition-colors flex items-center gap-1.5 ${filterMode === 'Video' ? 'bg-emerald-50 shadow-sm border border-emerald-100' : 'hover:bg-slate-50 border border-transparent'}`}
+                                >
+                                    <Video size={11} className={filterMode === 'Video' ? 'text-emerald-600' : 'text-slate-400'} />
+                                    <p className={`text-[10px] font-black uppercase tracking-widest ${filterMode === 'Video' ? 'text-emerald-600' : 'text-slate-400'}`}>Video</p>
+                                </button>
+                            </div>
 
-                        <div className="flex items-center gap-4 bg-white p-2 rounded-2xl border border-[#E2E8F0] shadow-sm">
-                            <div className="px-6 py-2 text-center border-r border-slate-100">
-                                <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Total</p>
-                                <p className="text-xl font-black text-[#1E293B]">{appointments.length}</p>
-                            </div>
-                            <div className="px-6 py-2 text-center border-r border-slate-100">
-                                <p className="text-[10px] font-black text-amber-500 uppercase tracking-widest">Waiting</p>
-                                <p className="text-xl font-black text-[#1E293B]">
-                                    {appointments.filter(a => a.appointmentStatus === 'Scheduled' || !a.appointmentStatus).length}
-                                </p>
-                            </div>
-                            <div className="px-6 py-2 text-center">
-                                <p className="text-[10px] font-black text-emerald-500 uppercase tracking-widest">Ongoing</p>
-                                <p className="text-xl font-black text-[#1E293B]">
-                                    {appointments.filter(a => a.appointmentStatus === 'In-Progress').length}
-                                </p>
+                            <div className="grid grid-cols-3 bg-white p-1.5 rounded-xl border border-[#E2E8F0] shadow-sm w-full min-w-0">
+                                <div className="px-2 sm:px-3 py-1.5 text-center border-r border-slate-100 min-w-0">
+                                    <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Total</p>
+                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">{appointments.length}</p>
+                                </div>
+                                <div className="px-2 sm:px-3 py-1.5 text-center border-r border-slate-100 min-w-0">
+                                    <p className="text-[10px] font-black text-amber-500 uppercase tracking-widest">Waiting</p>
+                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">
+                                        {appointments.filter(a => a.appointmentStatus === 'Scheduled' || !a.appointmentStatus).length}
+                                    </p>
+                                </div>
+                                <div className="px-2 sm:px-3 py-1.5 text-center min-w-0">
+                                    <p className="text-[10px] font-black text-emerald-500 uppercase tracking-widest">Ongoing</p>
+                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">
+                                        {appointments.filter(a => a.appointmentStatus === 'In-Progress').length}
+                                    </p>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -259,7 +254,13 @@ const TodayAppointmentsPage = () => {
                             className="w-full bg-white border border-[#E2E8F0] rounded-2xl py-3.5 px-12 outline-none shadow-sm focus:border-brand-start focus:ring-4 focus:ring-brand-start/5 transition-all font-medium"
                         />
                     </div>
-                    <div className="flex gap-4">
+                    <div className="flex flex-wrap gap-3">
+                        <button
+                            onClick={() => setShowDownloadModal(true)}
+                            className="bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
+                        >
+                            <Download size={14} /> Download Excel
+                        </button>
                         <select
                             value={filterStatus}
                             onChange={(e) => setFilterStatus(e.target.value)}
@@ -310,10 +311,10 @@ const TodayAppointmentsPage = () => {
                                     <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-brand-start animate-pulse" />
                                 )}
 
-                                <div className="flex flex-col lg:flex-row items-center justify-between gap-8">
+                                <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-6 lg:gap-8">
 
                                     {/* Patient Info */}
-                                    <div className="flex items-center gap-5 w-full lg:w-auto">
+                                    <div className="flex items-center gap-5 w-full lg:flex-1 lg:min-w-0">
                                         <div className="w-16 h-16 rounded-2xl bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-xl shadow-inner shrink-0">
                                             {(app.name || "P").substring(0, 2).toUpperCase()}
                                         </div>
@@ -340,16 +341,17 @@ const TodayAppointmentsPage = () => {
                                     </div>
 
                                     {/* Timing Info */}
-                                    <div className="flex items-center gap-10 w-full lg:w-auto px-8 py-4 bg-slate-50 rounded-2xl border border-slate-100">
-                                        <div>
+                                    <div className="w-full lg:flex-none lg:w-[360px] xl:w-[400px] px-4 sm:px-5 py-4 bg-slate-50 rounded-2xl border border-slate-100">
+                                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-4">
+                                            <div className="min-w-0">
                                             <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-1">Timing</p>
                                             <div className="flex items-center gap-2 text-[#1E293B] font-black">
                                                 <Clock size={16} className="text-brand-start" />
                                                 {app.appointmentTime || 'As scheduled'}
                                             </div>
                                         </div>
-                                        <div className="h-10 w-[1px] bg-slate-200" />
-                                        <div>
+                                            <div className="hidden sm:block h-10 w-[1px] bg-slate-200" />
+                                            <div className="min-w-0">
                                             <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-1">Consultation Mode</p>
                                             <div className="flex items-center gap-2 text-sm font-black text-[#1E293B]">
                                                 {app.consultationType === 'Video Consultation' ? (
@@ -360,11 +362,12 @@ const TodayAppointmentsPage = () => {
                                             </div>
                                         </div>
                                     </div>
+                                    </div>
 
                                     {/* Actions */}
-                                    <div className="flex items-center gap-3 w-full lg:w-auto">
+                                    <div className="flex items-center gap-3 w-full lg:w-auto lg:self-center">
                                         <button
-                                            className="flex-1 lg:flex-none px-8 py-3.5 bg-brand-start text-white rounded-xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 hover:scale-[1.03] active:scale-95 transition-all shadow-lg shadow-brand-start/20"
+                                            className="flex-1 lg:flex-none px-8 py-3.5 bg-brand-gradient text-white rounded-xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 hover:scale-[1.03] active:scale-95 transition-all shadow-lg shadow-brand-start/25"
                                             onClick={() => handleViewAppointment(app)}
                                         >
                                             <FileText size={14} /> View
@@ -408,14 +411,38 @@ const TodayAppointmentsPage = () => {
                                     onChange={(e) => setDownloadPeriod(e.target.value)}
                                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3.5 text-sm font-bold text-slate-700 outline-none focus:border-brand-start cursor-pointer shadow-sm"
                                 >
-                                    <option value="All Time">All Time Records</option>
-                                    <option value="Weekly">Past 7 Days</option>
-                                    <option value="Monthly">Past 30 Days</option>
-                                    <option value="Yearly">Past 1 Year</option>
+                                    <option value="all">All Time Records</option>
+                                    <option value="1w">Past 7 Days</option>
+                                    <option value="1m">Past 30 Days</option>
+                                    <option value="1y">Past 1 Year</option>
+                                    <option value="custom">Custom Date Range</option>
                                 </select>
                             </div>
+                            {downloadPeriod === 'custom' && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-2">
+                                        <label className="text-[10px] font-black text-[#1E293B] uppercase tracking-widest pl-1">From</label>
+                                        <input
+                                            type="date"
+                                            value={downloadFrom}
+                                            onChange={(e) => setDownloadFrom(e.target.value)}
+                                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-brand-start shadow-sm"
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <label className="text-[10px] font-black text-[#1E293B] uppercase tracking-widest pl-1">To</label>
+                                        <input
+                                            type="date"
+                                            value={downloadTo}
+                                            onChange={(e) => setDownloadTo(e.target.value)}
+                                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-brand-start shadow-sm"
+                                        />
+                                    </div>
+                                </div>
+                            )}
                             <button
                                 onClick={exportToExcel}
+                                disabled={downloadPeriod === 'custom' && (!downloadFrom || !downloadTo || downloadFrom > downloadTo)}
                                 className="w-full py-4 rounded-xl bg-brand-gradient text-white font-black text-[11px] uppercase tracking-widest hover:scale-105 transition-all shadow-xl shadow-brand-start/20 flex justify-center items-center gap-2"
                             >
                                 <Download size={16} /> Download Excel File

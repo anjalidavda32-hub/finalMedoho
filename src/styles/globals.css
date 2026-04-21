@@ -70,3 +70,33 @@ body {
   background: var(--primary);
 }
 
+/* Unified custom calendar/date input styling across app */
+input[type='date'] {
+  color-scheme: light;
+  border-radius: 0.85rem;
+  accent-color: var(--primary);
+}
+
+input[type='date']::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.75;
+  padding: 0.15rem;
+  border-radius: 0.45rem;
+  background-color: rgba(26, 107, 138, 0.08);
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
+}
+
+input[type='date']::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+  transform: scale(1.05);
+  background-color: rgba(26, 107, 138, 0.16);
+}
+
+input[type='date']::-webkit-datetime-edit,
+input[type='date']::-webkit-datetime-edit-text,
+input[type='date']::-webkit-datetime-edit-month-field,
+input[type='date']::-webkit-datetime-edit-day-field,
+input[type='date']::-webkit-datetime-edit-year-field {
+  font-weight: 700;
+}
+

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Save, BriefcaseMedical, ShieldCheck, User, Shield, X, Edit3, UserCheck, Key, Stethoscope } from 'lucide-react';
+import { ArrowLeft, Save, BriefcaseMedical, ShieldCheck, User, Shield, X, Edit3, UserCheck, Key, Stethoscope, GraduationCap, Clock } from 'lucide-react';
 import { addStaff, getStaffById, updateStaff } from './mockStaffStore';
 
 const roles = [
@@ -10,6 +10,143 @@ const roles = [
 ];
 
 const defaultStaffRoleOptions = ['Nurse', 'Ward Boy', 'Receptionist', 'Lab Assistant', 'Pharmacist', 'Technician'];
+
+const adminVerificationCredentialOptions = [
+    '',
+    'Degree / diploma certificate',
+    'Professional body membership',
+    'Government ID',
+    'Background verification ref.',
+    'Other'
+];
+
+/** Role-specific verification dropdown + field labels (Staff). */
+const STAFF_VERIFICATION_CONFIG = {
+    Pharmacist: {
+        credentialOptions: [
+            '',
+            'PCI / state pharmacy council registration',
+            'Retail drug license (Form 20)',
+            'Wholesale drug license (Form 21)',
+            'Hospital / IPD pharmacy authorization',
+            'Other'
+        ],
+        qualificationLabel: 'Pharmacy qualifications',
+        qualificationPlaceholder: 'B.Pharm / D.Pharm, institutional training',
+        primaryId: {
+            key: 'verificationReferenceId',
+            label: 'Pharmacy council / PCI registration no.',
+            placeholder: 'State / PCI registration number'
+        },
+        secondary: {
+            key: 'drugLicenseFormNo',
+            label: 'Drug license (Form 20 / 21) ref.',
+            placeholder: 'Number as on retail or wholesale license'
+        }
+    },
+    'Lab Assistant': {
+        credentialOptions: [
+            '',
+            'DMLT / BMLT council registration',
+            'State medical lab council',
+            'NABL / quality training',
+            'Other'
+        ],
+        qualificationLabel: 'Lab qualifications',
+        qualificationPlaceholder: 'DMLT, BMLT, related diplomas',
+        primaryId: {
+            key: 'verificationReferenceId',
+            label: 'Lab registration / certification no.',
+            placeholder: 'Council or board registration number'
+        }
+    },
+    Nurse: {
+        credentialOptions: [
+            '',
+            'State nursing council (INC)',
+            'Specialty certification',
+            'BLS / ACLS',
+            'Other'
+        ],
+        qualificationLabel: 'Nursing qualifications',
+        qualificationPlaceholder: 'GNM, B.Sc Nursing, post-basic',
+        primaryId: {
+            key: 'nursingRegNo',
+            label: 'Nursing council registration no.',
+            placeholder: 'State nursing council number'
+        }
+    },
+    Receptionist: {
+        credentialOptions: [
+            '',
+            'Hospital front-desk induction',
+            'Customer care / communication training',
+            'Government ID',
+            'Other'
+        ],
+        qualificationLabel: 'Qualifications & training',
+        qualificationPlaceholder: 'Office admin, hospital orientation',
+        primaryId: {
+            key: 'verificationReferenceId',
+            label: 'Training / ID verification ref.',
+            placeholder: 'Certificate or ID reference'
+        }
+    },
+    Technician: {
+        credentialOptions: [
+            '',
+            'Equipment / OEM certification',
+            'Biomedical / radiology license',
+            'ITI / diploma registration',
+            'Other'
+        ],
+        qualificationLabel: 'Technical qualifications',
+        qualificationPlaceholder: 'ITI, diploma, vendor training',
+        primaryId: {
+            key: 'verificationReferenceId',
+            label: 'Technical license / certification no.',
+            placeholder: 'Registration or cert. number'
+        }
+    },
+    'Ward Boy': {
+        credentialOptions: [
+            '',
+            'Basic health & safety training',
+            'Hospital ward induction',
+            'Government ID',
+            'Other'
+        ],
+        qualificationLabel: 'Qualifications',
+        qualificationPlaceholder: '10th/12th, ward assistant training',
+        primaryId: {
+            key: 'verificationReferenceId',
+            label: 'Training / ID reference',
+            placeholder: 'Reference number'
+        }
+    },
+    default: {
+        credentialOptions: [
+            '',
+            'Professional license',
+            'State / council registration',
+            'Training or course certificate',
+            'Government ID',
+            'Other'
+        ],
+        qualificationLabel: 'Qualifications & certifications',
+        qualificationPlaceholder: 'Diploma, degree, short courses',
+        primaryId: {
+            key: 'verificationReferenceId',
+            label: 'Professional ID / license ref.',
+            placeholder: 'License or registry number'
+        }
+    }
+};
+
+const getStaffVerificationConfig = (staffType) => {
+    if (!staffType) return STAFF_VERIFICATION_CONFIG.default;
+    return STAFF_VERIFICATION_CONFIG[staffType] || STAFF_VERIFICATION_CONFIG.default;
+};
 const permissionSections = [
     {
         key: 'patient',
@@ -113,7 +250,12 @@ const initialFormData = {
 
     // Role Specific
     specialization: '', qualification: '', experience: '', medicalRegNo: '', registeredDate: '',
-    adminLevel: 'Manager', canManageStaff: false,
+    adminEducation: '',
+    adminExperienceYears: '',
+    adminCertifications: '',
+    verificationCredentialType: '',
+    verificationReferenceId: '',
+    drugLicenseFormNo: '',
     nursingRegNo: '', assignedWard: '', supervisorName: '', deskAllocation: '',
 
     // Login Access
@@ -417,7 +559,7 @@ const AddStaffPage = () => {
                             <Edit3 size={18} />
                         </div>
                         <h2 className="text-[15px] font-black text-[#12303d] tracking-wide">
-                            Professional Portfolio
+                            Credentials & verification
                         </h2>
                     </div>
                     
@@ -445,31 +587,126 @@ const AddStaffPage = () => {
                         {formData.role === 'Admin' && (
                             <>
                                 <div className="space-y-1.5 min-w-0">
-                                    <label className="text-[11px] font-black text-[#5e7386] uppercase tracking-[0.1em] ml-0.5">Admin Tier</label>
-                                    <select className={fieldInputClass} value={formData.adminLevel} onChange={(e) => updateData('adminLevel', e.target.value)}>
-                                        <option value="Manager">Department Manager</option>
-                                        <option value="Supervisor">Shift Supervisor</option>
-                                        <option value="Coordinator">Facilities Coordinator</option>
+                                    <label className="text-[11px] font-black text-[#5e7386] uppercase tracking-[0.1em] ml-0.5 flex items-center gap-1.5">
+                                        <GraduationCap size={14} className="text-[#2ab5b5]" /> Highest education
+                                    </label>
+                                    <input
+                                        type="text"
+                                        className={fieldInputClass}
+                                        value={formData.adminEducation}
+                                        onChange={(e) => updateData('adminEducation', e.target.value)}
+                                        placeholder="e.g. MBA (Healthcare), BBA, MHA"
+                                    />
+                                </div>
+                                <div className="space-y-1.5 min-w-0">
+                                    <label className="text-[11px] font-black text-[#5e7386] uppercase tracking-[0.1em] ml-0.5 flex items-center gap-1.5">
+                                        <Clock size={14} className="text-[#2ab5b5]" /> Total experience (years)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        inputMode="decimal"
+                                        className={fieldInputClass}
+                                        value={formData.adminExperienceYears}
+                                        onChange={(e) => updateData('adminExperienceYears', e.target.value)}
+                                        placeholder="e.g. 5"
+                                    />
+                                </div>
+                                <div className="space-y-1.5 min-w-0">
+                                    <label className="text-[11px] font-black text-[#5e7386] uppercase tracking-[0.1em] ml-0.5">Verification document type</label>
+                                    <select
+                                        className={fieldInputClass}
+                                        value={formData.verificationCredentialType}
+                                        onChange={(e) => updateData('verificationCredentialType', e.target.value)}
+                                    >
+                                        {adminVerificationCredentialOptions.map((opt) => (
+                                            <option key={opt || 'unset'} value={opt}>
+                                                {opt || 'Select type'}
+                                            </option>
+                                        ))}
                                     </select>
                                 </div>
-                                <div className="flex items-center h-full pt-6">
-                                    <label className="flex items-center gap-3 cursor-pointer group bg-[#f4f8fa] border border-[#d8e3ea] px-4 py-2.5 rounded-xl hover:bg-white hover:border-[#2ab5b5] transition-all">
-                                        <div className="relative flex items-center justify-center">
-                                            <input type="checkbox" checked={formData.canManageStaff} onChange={(e) => updateData('canManageStaff', e.target.checked)} className="peer w-5 h-5 rounded border-[#d8e3ea] text-[#0f766e] focus:ring-[#0f766e] appearance-none checked:bg-[#0f766e] checked:border-[#0f766e] transition-all bg-white" />
-                                            <svg className="absolute w-3 h-3 text-white pointer-events-none opacity-0 peer-checked:opacity-100" viewBox="0 0 14 10" fill="none"><path d="M1 5L4.5 8.5L13 1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                                        </div>
-                                        <span className="text-[13px] font-black text-[#12303d] group-hover:text-[#0f766e] transition-colors">Has staff management authority</span>
-                                    </label>
+                                <InputField
+                                    label="Verification reference / ID"
+                                    value={formData.verificationReferenceId}
+                                    onChange={(e) => updateData('verificationReferenceId', e.target.value)}
+                                    placeholder="Document or registry reference number"
+                                />
+                                <div className="space-y-1.5 min-w-0 col-span-full">
+                                    <label className="text-[11px] font-black text-[#5e7386] uppercase tracking-[0.1em] ml-0.5">Certifications & relevant training</label>
+                                    <textarea
+                                        rows={2}
+                                        className={`${fieldInputClass} resize-y min-h-[52px] max-h-28 py-2 text-[12px] leading-snug w-full`}
+                                        value={formData.adminCertifications}
+                                        onChange={(e) => updateData('adminCertifications', e.target.value)}
+                                        placeholder="e.g. Healthcare compliance, hospital operations, HRMS — list certificates or courses"
+                                    />
                                 </div>
                             </>
                         )}
+                        {formData.role === 'Staff' && formData.staffType && (() => {
+                            const svc = getStaffVerificationConfig(formData.staffType);
+                            const credOpts = svc.credentialOptions;
+                            const primary = svc.primaryId;
+                            return (
+                            <>
+                                <InputField
+                                    label={svc.qualificationLabel}
+                                    value={formData.qualification}
+                                    onChange={(e) => updateData('qualification', e.target.value)}
+                                    placeholder={svc.qualificationPlaceholder}
+                                />
+                                <InputField
+                                    label="Total experience (yrs)"
+                                    value={formData.experience}
+                                    onChange={(e) => updateData('experience', e.target.value)}
+                                    placeholder="e.g. 4"
+                                />
+                                <div className="space-y-1.5 min-w-0 sm:col-span-2 lg:col-span-1 xl:col-span-1">
+                                    <label className="text-[11px] font-black text-[#5e7386] uppercase tracking-[0.1em] ml-0.5">Verification document type</label>
+                                    <select
+                                        className={fieldInputClass}
+                                        value={formData.verificationCredentialType}
+                                        onChange={(e) => updateData('verificationCredentialType', e.target.value)}
+                                    >
+                                        {credOpts.map((opt) => (
+                                            <option key={opt || 'unset'} value={opt}>
+                                                {opt || 'Select type'}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                {primary.key === 'nursingRegNo' ? (
+                                    <InputField
+                                        label={primary.label}
+                                        value={formData.nursingRegNo}
+                                        onChange={(e) => updateData('nursingRegNo', e.target.value)}
+                                        placeholder={primary.placeholder}
+                                    />
+                                ) : (
+                                    <InputField
+                                        label={primary.label}
+                                        value={formData.verificationReferenceId}
+                                        onChange={(e) => updateData('verificationReferenceId', e.target.value)}
+                                        placeholder={primary.placeholder}
+                                    />
+                                )}
+                                {svc.secondary && (
+                                    <InputField
+                                        label={svc.secondary.label}
+                                        value={formData[svc.secondary.key] || ''}
+                                        onChange={(e) => updateData(svc.secondary.key, e.target.value)}
+                                        placeholder={svc.secondary.placeholder}
+                                    />
+                                )}
+                            </>
+                            );
+                        })()}
                         {formData.role === 'Staff' && (formData.staffType === 'Nurse' || formData.staffType === 'Ward Boy') && (
                             <>
                                 <InputField label="Assigned Ward" value={formData.assignedWard} onChange={(e) => updateData('assignedWard', e.target.value)} placeholder="e.g. General Ward C" />
                                 <InputField label="Reporting Supervisor" value={formData.supervisorName} onChange={(e) => updateData('supervisorName', e.target.value)} placeholder="Name of head nurse/doctor" />
                             </>
                         )}
-                        {formData.role === 'Staff' && formData.staffType === 'Nurse' && <InputField label="Nursing Reg No." value={formData.nursingRegNo} onChange={(e) => updateData('nursingRegNo', e.target.value)} placeholder="State board number" />}
                         {formData.role === 'Staff' && formData.staffType === 'Receptionist' && (
                             <InputField label="Desk Allocation" value={formData.deskAllocation} onChange={(e) => updateData('deskAllocation', e.target.value)} placeholder="e.g. Ground Floor Lobby" />
                         )}

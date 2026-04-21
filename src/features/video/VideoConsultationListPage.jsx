@@ -158,10 +158,10 @@ const VideoConsultationListPage = () => {
                     <button 
                         type="button"
                         onClick={() => setExportPickerOpen(true)}
-                        className="bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white px-8 py-4 rounded-full flex items-center justify-center gap-3 transition-all hover:scale-105 active:scale-95 shadow-xl shadow-[#1a6b8a]/20 group w-full md:w-auto"
+                        className="w-full md:w-auto bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
                     >
-                        <Download size={20} className="group-hover:translate-y-0.5 transition-transform" />
-                        <span className="text-[14px] font-black tracking-widest uppercase">Download</span>
+                        <Download size={16} />
+                        <span>Download Excel</span>
                     </button>
                 </div>
 

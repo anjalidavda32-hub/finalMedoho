@@ -1,12 +1,12 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
     ArrowLeft, User, Phone, Mail, FileText, Activity, Thermometer,
     Droplet, Calendar, HeartPulse, Edit, Zap, Ruler, Beaker,
     FileSearch, ReceiptText, ClipboardList, Plus, Trash2, Camera,
-    Upload, X, Check, Save, ChevronDown, ChevronUp, Download,
+    Upload, X, Check, ChevronDown, ChevronUp,     Download, Loader2,
     Share2, Stethoscope, Search, Clock, ArrowRight, ExternalLink,
-    History, Info, Video, MapPin, Building2, CreditCard, Smartphone,
+    Info, Video, MapPin, Building2, CreditCard, Smartphone,
     LayoutGrid, Wallet,
     Weight
 } from 'lucide-react';
@@ -14,6 +14,39 @@ import { getPatientById, updatePatient, getPatientList, readReportFilePreview } 
 import { addPrescriptionFromPatientProfile } from '../prescriptions/mockPrescriptionStore';
 import { createReferralFromPatientProfile, createReferral } from '../referrals/mockReferralsStore';
 import { addInvoice } from '../billing/mockBillingStore';
+import { getOrganizationProfile } from '../kyc/mockKycStore';
+import { exportPatientRecordPdf } from '../../utils/patientRecordPdf';
+
+function readHospitalProfileLocal() {
+    try {
+        const raw = localStorage.getItem('hospitalProfile');
+        if (!raw) return null;
+        return JSON.parse(raw);
+    } catch {
+        return null;
+    }
+}
+
+/** Letterhead for print/PDF — onboarding `hospitalProfile` first, else Organization profile */
+function buildHospitalLetterhead() {
+    const org = getOrganizationProfile();
+    const hp = readHospitalProfileLocal();
+    const name = (hp?.name || org?.name || 'Medoho Hospital Group').trim();
+    const tagline = (org?.tagline || 'Excellence in Precision Medicine').trim() || 'Clinical care record';
+    const address =
+        (hp?.address && String(hp.address).trim()) ||
+        (org?.address && String(org.address).trim()) ||
+        [org?.addressLine, org?.area, org?.city, org?.state, org?.pincode].filter(Boolean).join(', ') ||
+        '';
+    const phone =
+        (hp?.phone && String(hp.phone).trim()) ||
+        (org?.contactNumber && String(org.contactNumber).trim()) ||
+        (Array.isArray(org?.phones) && org.phones[0] ? String(org.phones[0]).trim() : '') ||
+        '';
+    const email = (hp?.email || org?.email || '').trim();
+    const regNo = (hp?.regNo || org?.registrationNumber || '').trim();
+    return { name, tagline, address, phone, email, regNo };
+}
 
 const billToBillingInvoice = (patient, bill) => {
     const payModeRaw = String(bill?.paymentMode || '').toLowerCase();
@@ -58,7 +91,8 @@ const billToBillingInvoice = (patient, bill) => {
         status: String(bill?.status || '').toLowerCase() === 'paid' ? 'paid' : 'pending',
         docName: bill?.doctorName || patient?.doctorName || 'Dr. Assigned',
         hospName: bill?.hospitalName || patient?.hospitalName || 'Medoho Health Clinic',
-        hospAddr: bill?.address || patient?.address || '—',
+        hospAddr: bill?.address || bill?.hospitalAddress || patient?.hospitalAddress || '—',
+        patientAddr: bill?.patientAddress || patient?.address || '—',
         hospPhone: bill?.phone || patient?.phone || '—',
         patientId: patient?.id || '—',
         patientAge: patient?.age ?? '—',
@@ -79,9 +113,102 @@ const MEDICINES_LIST = [
     'Atorvastatin 10mg', 'Azithromycin 500mg', 'Pantoprazole 40mg'
 ];
 
+const formatDisplayDate = (value) => {
+    if (!value) return '—';
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return String(value);
+    return parsed.toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+    });
+};
+
+/** Logo-aligned blue header for print/PDF pages */
+const PrintableRecordHeader = ({ letterhead, patient, dept, pageIndex, ribbonTitle }) => {
+    const reportDate = formatDisplayDate(new Date());
+    return (
+        <header className="pdf-header mb-4 rounded-2xl overflow-hidden print-avoid-break border border-[#1f8ea1]/40">
+            <div className="bg-gradient-to-r from-[#1f6e96] via-[#238aa3] to-[#2ca6ac] text-white px-5 pt-4 pb-0">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4">
+                    <div className="min-w-0">
+                        <p className="text-[22px] font-black tracking-tight leading-none font-sans">Medoho</p>
+                        <p className="text-[12px] font-bold text-white mt-1 font-sans">{letterhead.name}</p>
+                        <p className="text-[10px] text-white/80 mt-2 leading-relaxed max-w-md font-sans">
+                            {letterhead.address || '—'}
+                        </p>
+                        {letterhead.phone && letterhead.phone !== '—' ? (
+                            <p className="text-[10px] font-bold mt-1.5 text-white/90 font-sans">Contact: {letterhead.phone}</p>
+                        ) : null}
+                    </div>
+                    <div className="text-right shrink-0">
+                        <span className="inline-block bg-white/20 text-white text-[9px] font-black px-3 py-1 rounded-full uppercase tracking-widest font-sans">
+                            Patient record
+                        </span>
+                        <p className="text-3xl font-black mt-2 font-sans tabular-nums">{String(pageIndex).padStart(2, '0')}</p>
+                        <p className="text-[9px] text-white/70 mt-0.5 font-sans">of 03</p>
+                        <p className="text-[9px] font-bold mt-2 text-white/85 font-sans">Ref MDH-{patient.id}</p>
+                    </div>
+                </div>
+                <div className="grid grid-cols-3 gap-3 mt-5 pt-4 border-t border-white/25">
+                    <div>
+                        <p className="text-[8px] font-black uppercase tracking-widest text-white/60 font-sans">Report date</p>
+                        <p className="text-[12px] font-black mt-0.5 font-sans">{reportDate}</p>
+                    </div>
+                    <div>
+                        <p className="text-[8px] font-black uppercase tracking-widest text-white/60 font-sans">Attending doctor</p>
+                        <p className="text-[12px] font-black mt-0.5 truncate font-sans">{patient.doctorName || '—'}</p>
+                    </div>
+                    <div>
+                        <p className="text-[8px] font-black uppercase tracking-widest text-white/60 font-sans">Department</p>
+                        <p className="text-[12px] font-black mt-0.5 truncate font-sans">{dept || '—'}</p>
+                    </div>
+                </div>
+                <div className="mt-3 px-5 py-2 bg-[#1f6e96]/95 border-t border-white/25 text-center -mx-5">
+                    <p className="text-[10px] font-black uppercase tracking-[0.14em] font-sans text-white">{ribbonTitle}</p>
+                </div>
+            </div>
+        </header>
+    );
+};
+
+const PrintableRecordFooter = ({ pageIndex }) => (
+    <div className="mt-auto flex flex-col sm:flex-row justify-between items-end gap-6 pt-4 print-avoid-break border-t border-[#18486d]/20">
+        <p className="text-[10px] text-[#111827] max-w-md leading-relaxed font-bold">
+            Note: This is a computer-generated document from Medoho. Valid with digital reference only.
+        </p>
+        <div className="text-right">
+            <p className="text-[10px] font-black uppercase tracking-widest text-[#111827]">Powered by</p>
+            <p className="text-base font-black text-black mt-0.5">Medoho</p>
+            <p className="text-[9px] text-[#111827] mt-1 font-bold">Healthcare management · Page {pageIndex} of 3</p>
+        </div>
+    </div>
+);
+
 const PatientProfilePage = () => {
     // PRINT-ONLY STYLES FOR PROFESSIONAL FORMAT
     const printStyles = `
+        #printable-report {
+            color: #000000;
+            font-size: 14px;
+            line-height: 1.5;
+            background: #f5f9fd;
+        }
+        #printable-report p,
+        #printable-report span,
+        #printable-report td,
+        #printable-report th,
+        #printable-report h3,
+        #printable-report h4,
+        #printable-report h5,
+        #printable-report div {
+            color: #000000 !important;
+            font-weight: 800 !important;
+        }
+        #printable-report .pdf-header p,
+        #printable-report .pdf-header span {
+            color: #ffffff !important;
+        }
         @media print {
             body * { visibility: hidden; }
             #printable-report, #printable-report * { visibility: visible; }
@@ -90,12 +217,20 @@ const PatientProfilePage = () => {
                 left: 0; 
                 top: 0; 
                 width: 100%; 
-                padding: 40px;
-                background: white;
+                padding: 12mm 14mm;
+                background: #fff !important;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
             }
             .no-print { display: none !important; }
-            @page { size: auto; margin: 20mm; }
-            .report-card { border: 1px solid #eee; break-inside: avoid; }
+            @page { size: A4; margin: 12mm; }
+            .print-avoid-break { break-inside: avoid; page-break-inside: avoid; }
+            .report-card { border: 1px solid #e2e8f0; break-inside: avoid; }
+            #printable-report .print-record-page-2,
+            #printable-report .print-record-page-3 {
+                page-break-before: always;
+                break-before: page;
+            }
         }
     `;
 
@@ -117,17 +252,36 @@ const PatientProfilePage = () => {
         notes: ''
     });
     const [showAddPrescriptionModal, setShowAddPrescriptionModal] = useState(false);
+    /** When set, prescription modal opens in edit mode for this record */
+    const [editingPrescription, setEditingPrescription] = useState(null);
     const [showAddReportModal, setShowAddReportModal] = useState(false);
     const [showAddFollowUpModal, setShowAddFollowUpModal] = useState(false);
     const [showAddReferralModal, setShowAddReferralModal] = useState(false);
     const [showAddBillModal, setShowAddBillModal] = useState(false);
     const [viewingPrescription, setViewingPrescription] = useState(null);
     const [viewingReport, setViewingReport] = useState(null);
+    const [viewingFollowUp, setViewingFollowUp] = useState(null);
+    const [viewingBill, setViewingBill] = useState(null);
+    const [viewingReferral, setViewingReferral] = useState(null);
     const [showAllPrescriptions, setShowAllPrescriptions] = useState(false);
     const [showAllReports, setShowAllReports] = useState(false);
     const [showAllBills, setShowAllBills] = useState(false);
     const [showAllReferrals, setShowAllReferrals] = useState(false);
     const [showAllFollowUps, setShowAllFollowUps] = useState(false);
+
+    const [letterhead, setLetterhead] = useState(() => buildHospitalLetterhead());
+    const [pdfBusy, setPdfBusy] = useState(false);
+
+    useEffect(() => {
+        const sync = () => setLetterhead(buildHospitalLetterhead());
+        sync();
+        window.addEventListener('storage', sync);
+        window.addEventListener('medoho-organization-changed', sync);
+        return () => {
+            window.removeEventListener('storage', sync);
+            window.removeEventListener('medoho-organization-changed', sync);
+        };
+    }, []);
 
     useEffect(() => {
         const data = getPatientById(id);
@@ -140,6 +294,44 @@ const PatientProfilePage = () => {
             });
         }
     }, [id]);
+
+    const printSnapshot = useMemo(() => {
+        if (!patient) {
+            return { latestRx: null, meds: [], latestBill: null, dept: '—' };
+        }
+        const prescriptions = patient.prescriptions || [];
+        const sortedPresc = [...prescriptions].sort(
+            (a, b) => new Date(b.date || 0) - new Date(a.date || 0)
+        );
+        const latestRx = sortedPresc[0] || null;
+        const meds = latestRx?.medicines || [];
+        const bills = patient.bills || [];
+        const sortedBills = [...bills].sort(
+            (a, b) => new Date(b.date || 0) - new Date(a.date || 0)
+        );
+        const latestBill = sortedBills[0] || null;
+        const dept =
+            patient.doctorSpeciality ||
+            patient.doctorSpecialization ||
+            patient.department ||
+            '—';
+        return { latestRx, meds, latestBill, dept };
+    }, [patient]);
+
+    const handleDownloadPatientPdf = async () => {
+        if (!patient?.id) return;
+        setPdfBusy(true);
+        try {
+            const base = `Medoho-Patient-${patient.id}-${(patient.name || 'record').replace(/\s+/g, '-')}`;
+            await exportPatientRecordPdf({ fileBase: base.slice(0, 120) });
+        } catch (e) {
+            console.error(e);
+            const message = e instanceof Error ? e.message : 'Unknown PDF error';
+            window.alert(`Could not create PDF: ${message}. Use Print and choose Save as PDF instead.`);
+        } finally {
+            setPdfBusy(false);
+        }
+    };
 
     if (!patient) return <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center font-bold text-slate-500">Loading profile...</div>;
 
@@ -161,13 +353,13 @@ const PatientProfilePage = () => {
         <div className="min-h-screen bg-[#F8FAFC] print:bg-white">
 
             {/* Header - Hidden on print */}
-            <header className="h-16 bg-white border-b border-[#E2E8F0] px-6 flex items-center justify-between sticky top-0 z-40 print:hidden">
+            <header className="h-14 sm:h-16 bg-white border-b border-[#E2E8F0] px-3 sm:px-4 lg:px-6 flex items-center justify-between sticky top-0 z-40 print:hidden">
                 <div className="flex items-center gap-4">
                     <button onClick={() => navigate('/patients')} className="text-[#64748B] hover:text-brand-start transition-colors">
                         <ArrowLeft size={18} />
                     </button>
                     <div className="h-5 w-[1px] bg-slate-200"></div>
-                    <h1 className="text-lg font-black text-[#1E293B] tracking-tight">Clinical Dashboard</h1>
+                    <h1 className="text-base sm:text-lg font-black text-[#1E293B] tracking-tight">Clinical Dashboard</h1>
                 </div>
                 <div className="flex items-center gap-2">
                     {isEditingProfile ? (
@@ -201,26 +393,35 @@ const PatientProfilePage = () => {
                         </button>
                     )}
                     {!isEditingProfile && (
-                        <button
-                            onClick={() => window.print()}
-                            className="btn-brand py-2 px-6 rounded-xl font-bold text-xs tracking-wide text-white flex items-center gap-2 shadow-lg shadow-brand-start/20 hover:scale-[1.02] active:scale-95 transition-all"
-                        >
-                            <Save size={14} /> Save & Print
-                        </button>
+                        <>
+                            <button
+                                type="button"
+                                disabled={pdfBusy}
+                                onClick={handleDownloadPatientPdf}
+                                title="Save and print 3-page PDF (patient, prescription, billing)"
+                                className="inline-flex items-center gap-2 bg-brand-gradient text-white py-2 px-4 sm:px-5 rounded-xl font-black text-xs uppercase tracking-wide shadow-lg shadow-brand-start/20 hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-60 disabled:pointer-events-none"
+                            >
+                                {pdfBusy ? (
+                                    <Loader2 size={15} className="animate-spin" strokeWidth={2.25} />
+                                ) : (
+                                    <Download size={15} strokeWidth={2.25} />
+                                )}
+                                Save & Print
+                            </button>
+                        </>
                     )}
                 </div>
             </header>
 
-            <div className="max-w-[1240px] mx-auto py-2 px-2 space-y-4">
-
+            <div className="max-w-[1240px] mx-auto py-2 sm:py-3 md:py-4 px-2 sm:px-3 md:px-4 space-y-3 sm:space-y-4">
                 {/* UNIVERSAL PROFILE CONTAINER - Consolidates all profile info into 3 child divs */}
-                <div className={`bg-white rounded-[40px] border ${isEditingProfile ? 'border-brand-start ring-8 ring-brand-start/5' : 'border-[#E2E8F0] shadow-sm'} p-8 transition-all duration-500`}>
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+                <div className={`bg-white rounded-[28px] sm:rounded-[32px] lg:rounded-[40px] border ${isEditingProfile ? 'border-brand-start ring-4 sm:ring-6 lg:ring-8 ring-brand-start/5' : 'border-[#E2E8F0] shadow-sm'} p-3 sm:p-5 md:p-6 lg:p-8 transition-all duration-500`}>
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 md:gap-8 lg:gap-10">
 
                         {/* COLUMN 1: Identity & Case Narrative (4/12) */}
-                        <div className="lg:col-span-4 flex flex-col gap-2">
-                            <div className="flex items-center gap-6">
-                                <div className="w-20 h-20 shrink-0 rounded-[36px] bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-4xl border-4 border-white ring-1 ring-brand-start/5 shadow-sm">
+                        <div className="lg:col-span-4 flex flex-col gap-2 sm:gap-3">
+                            <div className="flex items-center gap-3 sm:gap-4 md:gap-6">
+                                <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 shrink-0 rounded-2xl sm:rounded-[28px] md:rounded-[36px] bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-2xl sm:text-3xl md:text-4xl border-2 sm:border-4 border-white ring-1 ring-brand-start/5 shadow-sm">
                                     {(isEditingProfile ? tempPatient.name : patient.name).substring(0, 2).toUpperCase()}
                                 </div>
                                 <div className="space-y-1">
@@ -231,7 +432,7 @@ const PatientProfilePage = () => {
                                             className="text-2xl font-black text-[#1E293B] bg-slate-50 border border-slate-100 rounded-xl px-4 py-2 outline-none w-full mb-1"
                                         />
                                     ) : (
-                                        <h2 className="text-3xl font-black text-[#1E293B] tracking-tight leading-none">{patient.name}</h2>
+                                        <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-[#1E293B] tracking-tight leading-none">{patient.name}</h2>
                                     )}
                                     <div className="flex items-center gap-2">
                                         <span className="bg-slate-100 text-slate-500 text-[10px] font-black px-2 py-0.5 rounded-md tracking-widest uppercase">Patient ID: {patient.id}</span>
@@ -240,7 +441,7 @@ const PatientProfilePage = () => {
                                 </div>
                             </div>
 
-                            <div className="bg-slate-50/50 rounded-3xl p-5 border border-slate-100 space-y-3">
+                            <div className="bg-slate-50/50 rounded-2xl sm:rounded-3xl p-3 sm:p-4 md:p-5 border border-slate-100 space-y-2.5 sm:space-y-3">
                                 <div>
                                     <p className="text-[15px] font-black text-brand-start/80 uppercase tracking-widest mb-1.5 flex items-center gap-2"><MapPin size={12} /> Residential Address</p>
                                     {isEditingProfile ? (
@@ -261,8 +462,8 @@ const PatientProfilePage = () => {
                         </div>
 
                         {/* COLUMN 2: Clinical & Contact Tray (4/12) */}
-                        <div className="lg:col-span-4 border-l border-slate-100 pl-0 lg:pl-10 flex flex-col gap-6">
-                            <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+                        <div className="lg:col-span-4 border-l border-slate-100 pl-0 lg:pl-6 xl:pl-10 flex flex-col gap-4 sm:gap-5 md:gap-6">
+                            <div className="grid grid-cols-2 gap-x-4 sm:gap-x-5 md:gap-x-6 gap-y-4 sm:gap-y-5">
                                 <div className="space-y-1">
                                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Age Record</p>
                                     <p className="text-xl font-black text-slate-800">{patient.age} Years</p>
@@ -291,20 +492,36 @@ const PatientProfilePage = () => {
                                         </div>
                                     </div>
                                     <div className="pt-4 border-t border-slate-100">
-                                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Assigned Department</p>
-                                        <div className="bg-brand-start/5 border border-brand-start/10 rounded-xl px-4 py-2 flex items-center justify-between">
-                                            <span className="text-sm font-black text-brand-start uppercase tracking-tight">{patient.department}</span>
-                                            <Stethoscope size={16} className="text-brand-start/40" />
+                                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Doctor Specialization</p>
+                                        <div className="bg-brand-start/5 border border-brand-start/10 rounded-xl px-4 py-2 flex items-center justify-between gap-3">
+                                            <span className="text-sm font-black text-brand-start uppercase tracking-tight">
+                                                {patient.doctorSpeciality || patient.doctorSpecialization || patient.department || 'Not assigned'}
+                                            </span>
+                                            <Stethoscope size={16} className="text-brand-start/40 shrink-0" />
                                         </div>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        {/* COLUMN 3: Vital Analytics (4/12) */}
-                        <div className="lg:col-span-4 border-l border-slate-100 pl-0 lg:pl-10">
-                            <h3 className="text-[11  px] font-black text-slate-300 uppercase tracking-[0.2em] mb-4">Real-time Vitals</h3>
-                            <div className="grid grid-cols-2 gap-3">
+                        {/* COLUMN 3: Vital Analytics (4/12) — md: 4-in-a-row when tray is full-width; lg+: 2×2 in narrow sidebar */}
+                        <div className="lg:col-span-4 border-l border-slate-100 pl-0 lg:pl-6 xl:pl-10 min-w-0">
+                            <div className="mb-3 sm:mb-4 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 flex items-center justify-between">
+                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Priority</p>
+                                <span
+                                    className={`inline-flex items-center px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider border ${
+                                        String(patient.priority || patient.appointmentPriority || 'Normal').trim().toLowerCase() === 'emergency'
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : String(patient.priority || patient.appointmentPriority || 'Normal').trim().toLowerCase() === 'urgent'
+                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    }`}
+                                >
+                                    {String(patient.priority || patient.appointmentPriority || 'Normal').trim()}
+                                </span>
+                            </div>
+                            <h3 className="text-[11px] font-black text-slate-300 uppercase tracking-[0.2em] mb-4">Real-time Vitals</h3>
+                            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-2 gap-2.5 sm:gap-3 min-w-0">
                                 <VitalInput icon={<HeartPulse size={22} />} label="BP" val={isEditingProfile ? (tempPatient.vitals?.bp || tempPatient.bp) : (patient.vitals?.bp || patient.bp)} unit="mmHg" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), bp: v } })} color="rose" />
                                 <VitalInput icon={<Beaker size={22} />} label="Sugar" val={isEditingProfile ? (tempPatient.vitals?.sugar || tempPatient.sugar) : (patient.vitals?.sugar || patient.sugar)} unit="mg/dL" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), sugar: v } })} color="violet" />
                                 <VitalInput icon={<Thermometer size={22} />} label="Temp" val={isEditingProfile ? (tempPatient.vitals?.fever || tempPatient.fever) : (patient.vitals?.fever || patient.fever)} unit="°F" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), fever: v } })} color="amber" />
@@ -315,12 +532,12 @@ const PatientProfilePage = () => {
                 </div>
 
                 {/* CLINICAL ACTION TABS */}
-                <div className="bg-white rounded-[32px] border border-[#E2E8F0] shadow-sm p-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+                <div className="bg-white rounded-[32px] border border-[#E2E8F0] shadow-sm p-2 md:p-3 flex flex-nowrap items-stretch gap-2 md:gap-3 overflow-x-auto no-scrollbar w-full">
                     {sections.map((section) => (
                         <button
                             key={section.id}
                             onClick={() => setActiveSection(section.id)}
-                            className={`flex-1 min-w-[150px] flex flex-col items-center justify-center gap-2 py-2 rounded-[28px] transition-all duration-300 border-2 ${activeSection === section.id ? 'bg-brand-gradient border-[#1a6b8a] shadow-xl shadow-brand-start/20 scale-[1.02]' : 'bg-white border-[#F1F5F9] hover:bg-slate-50 hover:border-slate-200'}`}
+                            className={`shrink-0 sm:shrink sm:flex-1 sm:basis-0 sm:min-w-0 min-w-[112px] flex flex-col items-center justify-center gap-1.5 sm:gap-2 py-2 sm:py-2.5 md:py-3 rounded-[22px] sm:rounded-[24px] md:rounded-[28px] transition-all duration-300 border-2 ${activeSection === section.id ? 'bg-brand-gradient border-[#1a6b8a] shadow-xl shadow-brand-start/20 scale-[1.02]' : 'bg-white border-[#F1F5F9] hover:bg-slate-50 hover:border-slate-200'}`}
                         >
                             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-inner ${activeSection === section.id ? 'bg-white/10 text-white' : section.color}`}>
                                 {section.icon}
@@ -347,24 +564,17 @@ const PatientProfilePage = () => {
 
                 {/* ACTIVE CONTENT AREA */}
                 {activeSection && (
-                    <div className="bg-white rounded-[32px] border border-[#E2E8F0] shadow-xl p-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                        <div className="flex items-center gap-4 mb-6 pb-4 border-b border-slate-50">
-                            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${sections.find(s => s.id === activeSection).color}`}>
-                                {sections.find(s => s.id === activeSection).icon}
-                            </div>
-                            <div>
-                                <h3 className="text-lg font-black text-slate-900 tracking-tight">{sections.find(s => s.id === activeSection).label}</h3>
-                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest italic">Clinical Module</p>
-                            </div>
-                        </div>
-
+                    <div className="bg-white rounded-[24px] sm:rounded-[28px] md:rounded-[32px] border border-[#E2E8F0] shadow-xl p-3 sm:p-5 md:p-6 lg:p-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
                         {activeSection === 'pres' && (
                             <div className="space-y-6">
-                                <div className="flex items-center justify-between mb-2">
-                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Prescription History</h4>
+                                <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
+                                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-[0.12em]">Prescription History</h4>
                                     <button
-                                        onClick={() => setShowAddPrescriptionModal(true)}
-                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
+                                        onClick={() => {
+                                            setEditingPrescription(null);
+                                            setShowAddPrescriptionModal(true);
+                                        }}
+                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
                                     >
                                         <Plus size={16} /> New Prescription
                                     </button>
@@ -376,10 +586,6 @@ const PatientProfilePage = () => {
                                         </div>
                                     ) : (
                                         <div className="space-y-4">
-                                            <div className="flex items-center gap-2 mb-6">
-                                                <History size={16} className="text-[#1a6b8a]" />
-                                                <h3 className="font-black text-sm uppercase tracking-widest text-[#1E293B]">PREVIOUS RX HISTORY</h3>
-                                            </div>
                                             {[...patient.prescriptions]
                                                 .sort((a, b) => new Date(b.date) - new Date(a.date))
                                                 .slice(0, showAllPrescriptions ? patient.prescriptions.length : 3)
@@ -397,8 +603,9 @@ const PatientProfilePage = () => {
                                                             </div>
                                                         </div>
                                                         <button
+                                                            type="button"
                                                             onClick={() => setViewingPrescription(pres)}
-                                                            className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-8 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95"
+                                                            className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-6 sm:px-8 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95 shrink-0"
                                                         >
                                                             VIEW
                                                         </button>
@@ -419,11 +626,11 @@ const PatientProfilePage = () => {
                         )}
                         {activeSection === 'reports' && (
                             <div className="space-y-6">
-                                <div className="flex items-center justify-between mb-2">
-                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Medical History Reports</h4>
+                                <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
+                                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-[0.12em]">Medical History Reports</h4>
                                     <button
                                         onClick={() => setShowAddReportModal(true)}
-                                        className="bg-amber-500 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-amber-500/20 hover:scale-[1.02] transition-all"
+                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
                                     >
                                         <Plus size={16} /> New Report
                                     </button>
@@ -435,10 +642,6 @@ const PatientProfilePage = () => {
                                         </div>
                                     ) : (
                                         <div className="space-y-4">
-                                            <div className="flex items-center gap-2 mb-6">
-                                                <History size={16} className="text-[#1a6b8a]" />
-                                                <h3 className="font-black text-sm uppercase tracking-widest text-[#1E293B]">REPORTS</h3>
-                                            </div>
                                             {[...patient.reports]
                                                 .sort((a, b) => new Date(b.date) - new Date(a.date))
                                                 .slice(0, showAllReports ? patient.reports.length : 3)
@@ -461,11 +664,11 @@ const PatientProfilePage = () => {
                         )}
                         {activeSection === 'bill' && (
                             <div className="space-y-6">
-                                <div className="flex items-center justify-between mb-2">
-                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Patient Ledger & Invoices</h4>
+                                <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
+                                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-[0.12em]">Patient Ledger & Invoices</h4>
                                     <button
                                         onClick={() => setShowAddBillModal(true)}
-                                        className="bg-emerald-600 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-emerald-600/20 hover:scale-[1.02] transition-all"
+                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
                                     >
                                         <Plus size={16} /> New Bill
                                     </button>
@@ -481,7 +684,7 @@ const PatientProfilePage = () => {
                                                 .sort((a, b) => new Date(b.date) - new Date(a.date))
                                                 .slice(0, showAllBills ? patient.bills.length : 3)
                                                 .map((bill) => (
-                                                    <BillCard key={bill.id} bill={bill} />
+                                                    <BillCard key={bill.id} bill={bill} onView={() => setViewingBill(bill)} />
                                                 ))}
 
                                             {patient.bills.length > 3 && !showAllBills && (
@@ -499,11 +702,11 @@ const PatientProfilePage = () => {
                         )}
                         {activeSection === 'referral' && (
                             <div className="space-y-6">
-                                <div className="flex items-center justify-between mb-2">
-                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Referrals</h4>
+                                <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
+                                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-[0.12em]">Referrals</h4>
                                     <button
                                         onClick={() => setShowAddReferralModal(true)}
-                                        className="bg-rose-600 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-rose-600/20 hover:scale-[1.02] transition-all"
+                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
                                     >
                                         <Plus size={16} /> New Referral
                                     </button>
@@ -519,7 +722,7 @@ const PatientProfilePage = () => {
                                                 .sort((a, b) => new Date(b.date) - new Date(a.date))
                                                 .slice(0, showAllReferrals ? patient.referrals.length : 3)
                                                 .map((ref) => (
-                                                    <ReferralCard key={ref.id} referral={ref} patientName={patient.name} />
+                                                    <ReferralCard key={ref.id} referral={ref} patientName={patient.name} onView={() => setViewingReferral(ref)} />
                                                 ))}
 
                                             {patient.referrals.length > 3 && !showAllReferrals && (
@@ -537,11 +740,11 @@ const PatientProfilePage = () => {
                         )}
                         {activeSection === 'followup' && (
                             <div className="space-y-6">
-                                <div className="flex items-center justify-between mb-2">
-                                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Follow-up History</h4>
+                                <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
+                                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-[0.12em]">Follow-up History</h4>
                                     <button
                                         onClick={() => setShowAddFollowUpModal(true)}
-                                        className="bg-slate-900 text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-slate-900/10 hover:scale-[1.02] transition-all"
+                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
                                     >
                                         <Plus size={16} /> Record Follow-up
                                     </button>
@@ -557,7 +760,7 @@ const PatientProfilePage = () => {
                                                 .sort((a, b) => new Date(b.date) - new Date(a.date))
                                                 .slice(0, showAllFollowUps ? patient.followUps.length : 3)
                                                 .map((fu) => (
-                                                    <FollowUpCard key={fu.id} followup={fu} />
+                                                    <FollowUpCard key={fu.id} followup={fu} onView={() => setViewingFollowUp(fu)} />
                                                 ))}
 
                                             {patient.followUps.length > 3 && !showAllFollowUps && (
@@ -640,133 +843,308 @@ const PatientProfilePage = () => {
                 </div>
             )}
 
-            {/* PRINT-ONLY OFFICIAL DOSSIER (Hidden in Browser) */}
-            <div id="printable-report" className="hidden print:block font-serif text-slate-900">
+            {/* PRINT / PDF — 3 pages: summary · prescription · billing (teal invoice style) */}
+            <div id="printable-report" className="hidden print:block font-sans text-black text-[13px] leading-relaxed bg-[#F8FAFC]">
                 <style>{printStyles}</style>
-                <div className="flex justify-between items-start border-b-4 border-slate-900 pb-8 mb-10">
-                    <div className="space-y-1">
-                        <h1 className="text-3xl font-black tracking-tighter uppercase">Medeho Hospital Group</h1>
-                        <p className="text-sm font-bold opacity-70 italic tracking-widest uppercase text-slate-500">Excellence in Precision Medicine</p>
-                        <div className="pt-4 text-[10px] font-medium leading-relaxed max-w-xs uppercase">
-                            7th Floor, Medical Tech Park, Mumbai, India<br />
-                            Contact: +91 99200 44800 | support@medeho.com
-                        </div>
-                    </div>
-                    <div className="text-right space-y-2">
-                        <div className="bg-slate-900 text-white px-4 py-1 text-[10px] font-black uppercase tracking-widest inline-block">Official Patient Record</div>
-                        <p className="text-[10px] font-black uppercase tracking-widest">Date: {new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
-                        <p className="text-[10px] font-bold text-slate-400">Ref: MDH-{id}-REC</p>
-                    </div>
-                </div>
-                <div className="grid grid-cols-2 gap-12 mb-12 bg-slate-50 p-8 border border-slate-200">
-                    <div className="space-y-4">
-                        <h3 className="text-[10px] font-black uppercase text-slate-900 border-b border-slate-300 pb-2">Identification</h3>
-                        <div className="grid grid-cols-2 gap-y-2">
-                            <span className="text-[10px] font-bold text-slate-400">Name</span>
-                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.name}</span>
-                            <span className="text-[10px] font-bold text-slate-400">Age / Gender</span>
-                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.age}Y • {patient.gender}</span>
-                            <span className="text-[10px] font-bold text-slate-400">Phone Contact</span>
-                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.phone}</span>
-                            <span className="text-[10px] font-bold text-slate-400">Email ID</span>
-                            <span className="text-[11px] font-black uppercase text-slate-900 font-serif">{patient.email || 'N/A'}</span>
-                            <span className="text-[10px] font-bold text-slate-400">Patient ID</span>
-                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.id}</span>
-                        </div>
-                    </div>
-                    <div className="space-y-4">
-                        <h3 className="text-[10px] font-black uppercase text-slate-900 border-b border-slate-300 pb-2">Case Metadata</h3>
-                        <div className="grid grid-cols-2 gap-y-2">
-                            <span className="text-[10px] font-bold text-slate-400">Department</span>
-                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.department}</span>
-                            <span className="text-[10px] font-bold text-slate-400">Registered On</span>
-                            <span className="text-[11px] font-black uppercase text-slate-900">{patient.joinDate}</span>
-                            <span className="text-[10px] font-bold text-slate-400">Residential Address</span>
-                            <span className="text-[10px] font-black uppercase text-slate-900 leading-tight">{patient.address || 'GLOBAL'}</span>
-                        </div>
-                    </div>
-                </div>
 
-                <div className="mb-12 border border-slate-300 p-8 rounded-xl bg-white shadow-sm">
-                    <h3 className="text-[10px] font-black uppercase text-slate-900 border-b border-slate-200 pb-2 mb-4">Chief Complaint / History Narrative</h3>
-                    <p className="text-xs font-serif italic text-slate-700 leading-relaxed uppercase">"{patient.symptoms || 'Standard clinical registration for health monitoring.'}"</p>
-                </div>
-                <div className="space-y-12">
-                    <section>
-                        <h3 className="text-[11px] font-black uppercase text-slate-900 border-l-4 border-slate-900 pl-4 mb-6">1. Recent Anthropometric Observations</h3>
-                        <div className="grid grid-cols-4 gap-6">
+                {/* —— PAGE 1: Doctor & patient —— */}
+                <div className="print-record-page-1 space-y-5" data-pdf-page="1">
+                    <PrintableRecordHeader
+                        letterhead={letterhead}
+                        patient={patient}
+                        dept={printSnapshot.dept}
+                        pageIndex={1}
+                        ribbonTitle="Page 1 · Doctor & patient details"
+                    />
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm print-avoid-break">
+                            <p className="text-[9px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Patient information</p>
+                            <div className="space-y-2.5">
+                                {[
+                                    ['Full name', patient.name],
+                                    ['Patient ID', patient.id],
+                                    ['Age', patient.age != null ? `${patient.age} yrs` : '—'],
+                                    ['Gender', patient.gender || '—'],
+                                    ['Phone', patient.phone || '—'],
+                                    ['Email', patient.email || '—'],
+                                    ['Address', patient.address || '—']
+                                ].map(([k, v]) => (
+                                    <div key={k} className="flex justify-between gap-3 border-b border-slate-100 pb-2 last:border-0 last:pb-0">
+                                        <span className="text-[10px] font-bold text-[#94A3B8] shrink-0">{k}</span>
+                                        <span className="text-[11px] font-black text-[#1E293B] text-right">{v}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm print-avoid-break">
+                            <p className="text-[9px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Clinical & doctor</p>
+                            <div className="space-y-2.5">
+                                {[
+                                    ['Attending doctor', patient.doctorName || '—'],
+                                    ['Department', printSnapshot.dept],
+                                    ['Registered on', formatDisplayDate(patient.joinDate)],
+                                    ['Report date', formatDisplayDate(new Date())]
+                                ].map(([k, v]) => (
+                                    <div key={k} className="flex justify-between gap-3 border-b border-slate-100 pb-2 last:border-0 last:pb-0">
+                                        <span className="text-[10px] font-bold text-[#94A3B8] shrink-0">{k}</span>
+                                        <span className="text-[11px] font-black text-[#1E293B] text-right">{v}</span>
+                                    </div>
+                                ))}
+                            </div>
+                            {letterhead.regNo ? (
+                                <p className="text-[9px] font-bold text-[#94A3B8] mt-4">Reg. ID: {letterhead.regNo}</p>
+                            ) : null}
+                        </div>
+                    </div>
+                    <div className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm print-avoid-break">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-[#94A3B8] mb-2">Chief complaint / history</p>
+                        <p className="text-sm font-black italic text-[#0f172a] leading-relaxed border-l-4 border-[#2ca6ac] pl-3">
+                            {patient.symptoms || 'No chief complaint recorded.'}
+                        </p>
+                    </div>
+                    <div className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm print-avoid-break overflow-hidden">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Vitals & anthropometrics</p>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                             {[
-                                { l: 'BP', v: (patient.vitals?.bp || patient.bp) || '---', u: 'mmHg' },
-                                { l: 'Sugar', v: (patient.vitals?.sugar || patient.sugar) || '---', u: 'mg/dL' },
-                                { l: 'Temp', v: (patient.vitals?.fever || patient.fever) || '---', u: '°F' },
-                                { l: 'Weight', v: (patient.vitals?.weight || patient.weight) || '---', u: 'kg' }
-                            ].map((v, i) => (
-                                <div key={i} className="border border-slate-200 p-4 rounded-lg">
-                                    <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">{v.l}</p>
-                                    <p className="text-sm font-black text-slate-900">{v.v} <small className="opacity-40">{v.u}</small></p>
+                                { l: 'BP', v: (patient.vitals?.bp || patient.bp) || '—', u: 'mmHg' },
+                                { l: 'Sugar', v: (patient.vitals?.sugar || patient.sugar) || '—', u: 'mg/dL' },
+                                { l: 'Temp', v: (patient.vitals?.fever || patient.fever) || '—', u: '°F' },
+                                { l: 'Weight', v: (patient.vitals?.weight || patient.weight) || '—', u: 'kg' }
+                            ].map((row, i) => (
+                                <div key={i} className="rounded-2xl border border-slate-100 bg-[#F8FAFC] p-3 text-center">
+                                    <p className="text-[8px] font-black uppercase tracking-widest text-[#94A3B8]">{row.l}</p>
+                                    <p className="text-lg font-black text-[#1E293B] mt-1">
+                                        {row.v} <span className="text-[10px] font-bold text-[#94A3B8]">{row.u}</span>
+                                    </p>
                                 </div>
                             ))}
                         </div>
-                    </section>
-                    {(sessionData.prescriptions.length > 0 || sessionData.notes !== '') && (
-                        <section>
-                            <h3 className="text-[11px] font-black uppercase text-slate-900 border-l-4 border-slate-900 pl-4 mb-6">2. Therapeutic Management Plan</h3>
-                            <div className="border border-slate-300 p-8">
-                                {sessionData.prescriptions.length > 0 && (
-                                    <div className="mb-8">
-                                        <p className="text-[9px] font-black text-slate-400 uppercase italic mb-4">Current Medication</p>
-                                        <table className="w-full text-left">
-                                            <thead className="border-b border-slate-300">
-                                                <tr>
-                                                    <th className="py-2 text-[9px] font-black uppercase">Drug</th>
-                                                    <th className="py-2 text-[9px] font-black uppercase">Dosage</th>
-                                                    <th className="py-2 text-[9px] font-black uppercase">Frequency</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {sessionData.prescriptions.map((p, i) => (
-                                                    <tr key={i} className="border-b border-slate-100 last:border-0 italic">
-                                                        <td className="py-3 text-[10px] font-bold">{p.name}</td>
-                                                        <td className="py-3 text-[10px] font-black">{p.dosage}</td>
-                                                        <td className="py-3 text-[10px] font-bold text-slate-500">{p.frequency}</td>
-                                                    </tr>
-                                                ))}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                )}
-                                {sessionData.notes && (
-                                    <div className="p-4 bg-slate-50 border-l-4 border-slate-300">
-                                        <p className="text-[9px] font-black text-slate-400 uppercase italic mb-2">Physician Notes</p>
-                                        <p className="text-xs font-medium leading-relaxed italic text-slate-600 font-serif">{sessionData.notes}</p>
-                                    </div>
-                                )}
-                            </div>
-                        </section>
-                    )}
+                    </div>
+                    <PrintableRecordFooter pageIndex={1} />
                 </div>
-                <div className="mt-32 pt-12 border-t border-slate-100 flex justify-between items-end">
-                    <div className="space-y-4">
-                        <div className="w-32 h-32 bg-slate-50 border border-slate-200 flex items-center justify-center opacity-30">
-                            <span className="text-[10px] font-black uppercase rotate-45 text-slate-300">Official Stamp</span>
+
+                {/* —— PAGE 2: Prescription —— */}
+                <div className="print-record-page-2 space-y-5" data-pdf-page="2">
+                    <PrintableRecordHeader
+                        letterhead={letterhead}
+                        patient={patient}
+                        dept={printSnapshot.dept}
+                        pageIndex={2}
+                        ribbonTitle="Page 2 · Prescription"
+                    />
+                    <div className="rounded-[28px] border border-slate-200 bg-white shadow-sm overflow-hidden print-avoid-break">
+                        <div className="bg-gradient-to-r from-[#1f6e96] to-[#2ca6ac] px-4 py-3 text-white">
+                            <h3 className="text-[12px] font-black uppercase tracking-wide">Latest prescription</h3>
+                            {printSnapshot.latestRx?.date ? (
+                                <p className="text-[10px] font-bold text-white/90 mt-1">
+                                    Dated {printSnapshot.latestRx.date}
+                                    {printSnapshot.latestRx.doctorName ? ` · ${printSnapshot.latestRx.doctorName}` : ''}
+                                </p>
+                            ) : (
+                                <p className="text-[10px] text-white/75 mt-1 italic">No dated prescription on file.</p>
+                            )}
+                        </div>
+                        <div className="p-4">
+                            {printSnapshot.meds.length > 0 ? (
+                                <table className="w-full text-left border-collapse rounded-xl overflow-hidden">
+                                    <thead>
+                                        <tr className="bg-[#d9f0f2] text-[#155e75]">
+                                            <th className="py-2.5 px-2 text-[8px] font-black uppercase">#</th>
+                                            <th className="py-2.5 px-2 text-[8px] font-black uppercase">Medicine</th>
+                                            <th className="py-2.5 px-2 text-[8px] font-black uppercase">Dosage</th>
+                                            <th className="py-2.5 px-2 text-[8px] font-black uppercase">Qty</th>
+                                            <th className="py-2.5 px-2 text-[8px] font-black uppercase">Frequency</th>
+                                            <th className="py-2.5 px-2 text-[8px] font-black uppercase">Duration</th>
+                                            <th className="py-2.5 px-2 text-[8px] font-black uppercase">Instructions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {printSnapshot.meds.map((m, i) => (
+                                            <tr key={i} className={i % 2 === 0 ? 'bg-white' : 'bg-slate-50/80'}>
+                                                <td className="py-2.5 px-2 text-[10px] font-bold text-[#94A3B8]">{i + 1}</td>
+                                                <td className="py-2.5 px-2 text-[10px] font-black">{m.name || '—'}</td>
+                                                <td className="py-2.5 px-2 text-[10px]">{m.dosage || '—'}</td>
+                                                <td className="py-2.5 px-2 text-[10px]">{m.quantity ?? '—'}</td>
+                                                <td className="py-2.5 px-2 text-[10px]">{m.frequency || '—'}</td>
+                                                <td className="py-2.5 px-2 text-[10px]">{m.duration || '—'}</td>
+                                                <td className="py-2.5 px-2 text-[10px] text-slate-600">{m.instructions || '—'}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            ) : (
+                                <p className="text-xs text-slate-500 italic py-4 text-center">No medicines in the latest prescription.</p>
+                            )}
+                            {printSnapshot.latestRx?.notes ? (
+                                <div className="mt-4 rounded-2xl border border-[#2ca6ac]/35 bg-[#2ca6ac]/10 p-4">
+                                    <p className="text-[9px] font-black uppercase text-[#155e75] mb-1">Physician notes</p>
+                                    <p className="text-xs text-[#1E293B] leading-relaxed">{printSnapshot.latestRx.notes}</p>
+                                </div>
+                            ) : null}
                         </div>
                     </div>
-                    <div className="text-right space-y-4">
-                        <div className="w-56 h-[1px] bg-slate-900 ml-auto"></div>
-                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-900">Dr. Assigned Practitioner</p>
-                        <p className="text-[9px] font-bold tracking-tighter text-slate-400 italic">Electronic Medical Record Ref: MED-MDH-449x</p>
-                    </div>
+                    <PrintableRecordFooter pageIndex={2} />
+                </div>
+
+                {/* —— PAGE 3: Billing —— */}
+                <div className="print-record-page-3 space-y-5" data-pdf-page="3">
+                    <PrintableRecordHeader
+                        letterhead={letterhead}
+                        patient={patient}
+                        dept={printSnapshot.dept}
+                        pageIndex={3}
+                        ribbonTitle="Page 3 · Billing & payment"
+                    />
+                    {printSnapshot.latestBill ? (
+                        <>
+                            <div className="rounded-[18px] border border-slate-200 bg-white p-4 shadow-sm print-avoid-break">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div className="rounded-xl border border-[#1f8ea1]/25 bg-[#f4f8fb] px-4 py-3">
+                                        <p className="text-[9px] uppercase tracking-widest text-[#64748B]">Invoice</p>
+                                        <p className="text-[18px] font-black text-[#0f172a] mt-1">{printSnapshot.latestBill.id || '—'}</p>
+                                    </div>
+                                    <div className="rounded-xl border border-[#1f8ea1]/25 bg-[#f4f8fb] px-4 py-3">
+                                        <p className="text-[9px] uppercase tracking-widest text-[#64748B]">Invoice date</p>
+                                        <p className="text-[18px] font-black text-[#0f172a] mt-1">{formatDisplayDate(printSnapshot.latestBill.date)}</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 print-avoid-break">
+                                <div className="rounded-[18px] border border-slate-200 bg-white p-4 shadow-sm">
+                                    <p className="text-[9px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Patient information</p>
+                                    <div className="space-y-2">
+                                        {[
+                                            ['Name', patient.name || '—'],
+                                            ['Patient ID', patient.id || '—'],
+                                            ['Age', patient.age != null ? `${patient.age} yrs` : '—'],
+                                            ['Gender', patient.gender || '—'],
+                                            ['Phone', patient.phone || '—']
+                                        ].map(([label, value]) => (
+                                            <div key={label} className="flex justify-between gap-2 text-[11px] border-b border-slate-100 pb-1.5 last:border-0 last:pb-0">
+                                                <span className="text-[#64748B]">{label}</span>
+                                                <span className="text-[#0F172A]">{value}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="rounded-[18px] border border-slate-200 bg-white p-4 shadow-sm">
+                                    <p className="text-[9px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Billing summary</p>
+                                    <div className="space-y-2 text-[11px]">
+                                        <div className="flex justify-between">
+                                            <span className="text-[#64748B]">Invoice No.</span>
+                                            <span>{printSnapshot.latestBill.id || '—'}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span className="text-[#64748B]">Issue date</span>
+                                            <span>{formatDisplayDate(printSnapshot.latestBill.date)}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span className="text-[#64748B]">Status</span>
+                                            <span className="text-[#14803b]">{printSnapshot.latestBill.status || 'Paid'}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span className="text-[#64748B]">Payment via</span>
+                                            <span>{printSnapshot.latestBill.paymentMode || '—'}</span>
+                                        </div>
+                                        <div className="mt-3 pt-2 border-t border-slate-200 flex justify-between items-center">
+                                            <span className="text-[13px] font-black">Total</span>
+                                            <span className="text-[24px] font-black text-[#155e75]">
+                                                ₹{Number(printSnapshot.latestBill.total || 0).toLocaleString('en-IN')}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="rounded-[20px] border border-slate-200 bg-white shadow-sm overflow-hidden print-avoid-break">
+                                <div className="px-4 py-3 text-[11px] font-black uppercase tracking-widest text-[#64748B] bg-[#f8fafc]">
+                                    Fee breakdown
+                                </div>
+                                <table className="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr className="bg-gradient-to-r from-[#1f6e96] to-[#2ca6ac] text-white">
+                                            <th className="py-2.5 px-4 text-[9px] font-black uppercase">#</th>
+                                            <th className="py-2.5 px-4 text-[9px] font-black uppercase">Fee type</th>
+                                            <th className="py-2.5 px-4 text-[9px] font-black uppercase">Description</th>
+                                            <th className="py-2.5 px-4 text-[9px] font-black uppercase text-right">Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {(printSnapshot.latestBill.items || []).map((line, i) => (
+                                            <tr key={i} className={i % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
+                                                <td className="py-2.5 px-4 text-[11px]">{i + 1}</td>
+                                                <td className="py-2.5 px-4 text-[11px]">{line.type || 'Other Charges'}</td>
+                                                <td className="py-2.5 px-4 text-[11px]">{line.desc || line.description || '—'}</td>
+                                                <td className="py-2.5 px-4 text-[11px] text-right">
+                                                    ₹{Number(line.price || line.amount || 0).toLocaleString('en-IN')}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                <div className="flex justify-between items-center px-4 py-3 bg-gradient-to-r from-[#1f6e96] to-[#2ca6ac] text-white">
+                                    <span className="text-[12px] font-black uppercase tracking-widest">Total amount</span>
+                                    <span className="text-[22px] font-black">
+                                        ₹{Number(printSnapshot.latestBill.total || 0).toLocaleString('en-IN')}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="rounded-[16px] border border-[#bfe9d7] bg-[#edf9f1] px-5 py-4 print-avoid-break flex items-center justify-between">
+                                <div>
+                                    <p className="text-[10px] uppercase tracking-widest text-[#15803d] font-black">Payment mode</p>
+                                    <p className="text-[24px] font-black text-[#0f172a] mt-1">{printSnapshot.latestBill.paymentMode || 'Cash'}</p>
+                                    <p className="text-[10px] text-[#15803d]">Payment received via {printSnapshot.latestBill.paymentMode || 'Cash'}</p>
+                                </div>
+                                <div className="text-right">
+                                    <p className="text-[10px] text-[#64748B]">Amount paid</p>
+                                    <p className="text-[36px] leading-none font-black text-[#16a34a]">
+                                        ₹{Number(printSnapshot.latestBill.total || 0).toLocaleString('en-IN')}
+                                    </p>
+                                </div>
+                            </div>
+                        </>
+                    ) : (
+                        <div className="rounded-[20px] border border-slate-200 bg-white p-10 text-center text-slate-500 italic">
+                            No bill on file for this patient.
+                        </div>
+                    )}
+                    <PrintableRecordFooter pageIndex={3} />
                 </div>
             </div>
             <PrescriptionDetailsModal
                 prescription={viewingPrescription}
                 onClose={() => setViewingPrescription(null)}
+                onEdit={(pres) => {
+                    setViewingPrescription(null);
+                    setEditingPrescription(pres);
+                    setShowAddPrescriptionModal(true);
+                }}
+            />
+            <BillDetailsModal
+                bill={viewingBill}
+                onClose={() => setViewingBill(null)}
             />
 
             <AddPrescriptionModal
                 isOpen={showAddPrescriptionModal}
-                onClose={() => setShowAddPrescriptionModal(false)}
-                onSave={(newPres) => {
+                initialPrescription={editingPrescription}
+                onClose={() => {
+                    setShowAddPrescriptionModal(false);
+                    setEditingPrescription(null);
+                }}
+                onSave={(newPres, meta) => {
+                    if (meta?.mode === 'edit' && newPres?.id) {
+                        const updatedPrescriptions = (patient.prescriptions || []).map((p) =>
+                            p.id === newPres.id ? newPres : p
+                        );
+                        const updatedPatient = { ...patient, prescriptions: updatedPrescriptions };
+                        setPatient(updatedPatient);
+                        updatePatient(patient.id, { prescriptions: updatedPrescriptions });
+                        return;
+                    }
                     const updatedPrescriptions = [newPres, ...(patient.prescriptions || [])];
                     const updatedPatient = { ...patient, prescriptions: updatedPrescriptions };
                     setPatient(updatedPatient);
@@ -843,6 +1221,16 @@ const PatientProfilePage = () => {
                 report={viewingReport}
                 onClose={() => setViewingReport(null)}
             />
+            <FollowUpDetailsModal
+                followUp={viewingFollowUp}
+                onClose={() => setViewingFollowUp(null)}
+            />
+            <ReferralDetailsModal
+                referral={viewingReferral}
+                patientName={patient.name}
+                patientId={patient.id}
+                onClose={() => setViewingReferral(null)}
+            />
         </div>
     );
 };
@@ -855,13 +1243,13 @@ const formatFrequency = (freq) => {
     return freq;
 };
 
-const PrescriptionDetailsModal = ({ prescription, onClose }) => {
+const PrescriptionDetailsModal = ({ prescription, onClose, onEdit }) => {
     if (!prescription) return null;
     return (
         <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white w-full max-w-[450px] rounded-[32px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
-                <div className="bg-[#2ab5b5] p-6 text-white relative flex justify-between items-start">
-                    <div className="flex flex-col gap-1.5 pt-1">
+                <div className="bg-[#2ab5b5] p-6 text-white relative flex justify-between items-start gap-3">
+                    <div className="flex flex-col gap-1.5 pt-1 min-w-0">
                         <div className="flex items-center gap-2 font-black text-lg tracking-tight">
                             <FileText size={18} />
                             Prescription Details
@@ -870,21 +1258,36 @@ const PrescriptionDetailsModal = ({ prescription, onClose }) => {
                             {new Date(prescription.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })} • {prescription.doctorName}
                         </p>
                     </div>
-                    <button onClick={onClose} className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0">
-                        <X size={14} />
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                        {onEdit && (
+                            <button
+                                type="button"
+                                title="Edit prescription"
+                                onClick={() => onEdit(prescription)}
+                                className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/35 transition-colors text-white"
+                            >
+                                <Edit size={16} />
+                            </button>
+                        )}
+                        <button type="button" onClick={onClose} className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors">
+                            <X size={14} />
+                        </button>
+                    </div>
                 </div>
 
                 <div className="p-6">
                     <p className="text-[10px] font-black text-[#1a6b8a] uppercase tracking-widest mb-4 pl-1">MEDICINES & SCHEDULE</p>
                     <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
-                        {prescription.medicines.map((med, i) => (
-                            <div key={i} className="border border-slate-100 rounded-2xl p-4 flex items-center justify-between shadow-sm">
-                                <div>
+                        {(prescription.medicines || []).map((med, i) => (
+                            <div key={i} className="border border-slate-100 rounded-2xl p-4 flex items-center justify-between shadow-sm gap-3">
+                                <div className="min-w-0">
                                     <h4 className="font-black text-[13px] text-[#1E293B]">
                                         {med.name} {med.dosage && <span className="font-bold text-slate-500 text-xs">{med.dosage}</span>}
                                     </h4>
-                                    <div className="flex items-center gap-3 mt-1.5 text-[9px] uppercase font-black tracking-widest">
+                                    <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-1.5 text-[9px] uppercase font-black tracking-widest">
+                                        {(med.quantity != null && med.quantity !== '') && (
+                                            <span className="bg-brand-start/10 text-brand-start px-2 py-0.5 rounded border border-brand-start/20">Qty ×{med.quantity}</span>
+                                        )}
                                         <span className="bg-slate-100 text-slate-500 px-2 py-0.5 rounded">{formatFrequency(med.frequency)}</span>
                                         <span className="text-slate-400">{med.duration}</span>
                                     </div>
@@ -903,9 +1306,19 @@ const PrescriptionDetailsModal = ({ prescription, onClose }) => {
                     )}
                 </div>
 
-                <div className="p-6 pt-2">
-                    <button onClick={onClose} className="w-full py-4 rounded-2xl border-2 border-slate-100 font-black text-[#1E293B] text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-colors shadow-sm active:scale-95">
-                        CLOSE DETAILS
+                <div className="p-6 pt-2 space-y-2">
+                    {onEdit && (
+                        <button
+                            type="button"
+                            onClick={() => onEdit(prescription)}
+                            className="w-full py-3.5 rounded-2xl bg-brand-gradient text-white font-black text-[11px] uppercase tracking-widest shadow-lg shadow-brand-start/25 hover:opacity-95 transition-all active:scale-[0.99] flex items-center justify-center gap-2"
+                        >
+                            <Edit size={16} />
+                            Edit prescription
+                        </button>
+                    )}
+                    <button type="button" onClick={onClose} className="w-full py-4 rounded-2xl border-2 border-slate-100 font-black text-[#1E293B] text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-colors shadow-sm active:scale-95">
+                        Close
                     </button>
                 </div>
             </div>
@@ -913,17 +1326,38 @@ const PrescriptionDetailsModal = ({ prescription, onClose }) => {
     );
 };
 
-const AddPrescriptionModal = ({ isOpen, onClose, onSave }) => {
+const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription }) => {
     const [medicines, setMedicines] = useState([]);
     const [notes, setNotes] = useState('');
     const [activeEditId, setActiveEditId] = useState(null);
     const [suggestions, setSuggestions] = useState([]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        setActiveEditId(null);
+        setSuggestions([]);
+        if (initialPrescription) {
+            setNotes(initialPrescription.notes || '');
+            const meds = initialPrescription.medicines || [];
+            setMedicines(
+                meds.map((m, i) => ({
+                    ...m,
+                    id: m.id ?? `med-${initialPrescription.id}-${i}`,
+                    quantity: m.quantity != null && m.quantity !== '' ? String(m.quantity) : '1'
+                }))
+            );
+        } else {
+            setNotes('');
+            setMedicines([]);
+        }
+    }, [isOpen, initialPrescription]);
 
     const addMedicine = (name = '') => {
         setMedicines([...medicines, {
             id: Date.now(),
             name,
             dosage: '',
+            quantity: '1',
             frequency: 'Twice a day',
             duration: '5 Days',
             instructions: 'After food'
@@ -940,13 +1374,27 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave }) => {
 
     const handleSave = () => {
         if (medicines.length === 0) return alert('Add at least one medicine');
-        onSave({
-            id: `PS-${Date.now()}`,
-            date: new Date().toISOString().split('T')[0],
-            doctorName: 'Dr. Practitioner',
-            medicines,
-            notes
-        });
+        if (initialPrescription?.id) {
+            onSave(
+                {
+                    ...initialPrescription,
+                    medicines,
+                    notes
+                },
+                { mode: 'edit' }
+            );
+        } else {
+            onSave(
+                {
+                    id: `PS-${Date.now()}`,
+                    date: new Date().toISOString().split('T')[0],
+                    doctorName: 'Dr. Practitioner',
+                    medicines,
+                    notes
+                },
+                { mode: 'create' }
+            );
+        }
         onClose();
     };
 
@@ -958,9 +1406,11 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave }) => {
                 <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                     <div className="flex items-center gap-4">
                         <div className="w-12 h-12 bg-brand-gradient text-white rounded-2xl flex items-center justify-center">
-                            <Plus size={24} />
+                            {initialPrescription ? <Edit size={22} /> : <Plus size={24} />}
                         </div>
-                        <h3 className="text-xl font-black text-slate-900">Add New Prescription</h3>
+                        <h3 className="text-xl font-black text-slate-900">
+                            {initialPrescription ? 'Edit Prescription' : 'Add New Prescription'}
+                        </h3>
                     </div>
                     <button onClick={onClose} className="p-2 text-slate-400 hover:text-rose-500 transition-colors">
                         <X size={24} />
@@ -1021,17 +1471,27 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave }) => {
                                                 <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Dosage</label>
                                                 <input value={med.dosage} onChange={(e) => updateMedicine(med.id, 'dosage', e.target.value)} placeholder="e.g. 500mg" className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-brand-start shadow-sm" />
                                             </div>
+                                            <div className="md:col-span-1 space-y-1 min-w-0">
+                                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Qty</label>
+                                                <input
+                                                    type="number"
+                                                    min={1}
+                                                    value={med.quantity ?? '1'}
+                                                    onChange={(e) => updateMedicine(med.id, 'quantity', e.target.value === '' ? '1' : String(Math.max(1, parseInt(e.target.value, 10) || 1)))}
+                                                    className="w-full min-w-0 bg-white border border-slate-200 rounded-lg px-1.5 py-1.5 text-[11px] leading-none font-bold tabular-nums outline-none focus:border-brand-start shadow-sm text-center h-8 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                />
+                                            </div>
                                             <div className="md:col-span-2 space-y-1.5">
                                                 <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Frequency</label>
                                                 <select value={med.frequency} onChange={(e) => updateMedicine(med.id, 'frequency', e.target.value)} className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-[11px] font-bold outline-none focus:border-brand-start cursor-pointer shadow-sm">
                                                     <option>Once a day</option><option>Twice a day</option><option>Thrice a day</option>
                                                 </select>
                                             </div>
-                                            <div className="md:col-span-2 space-y-1.5">
+                                            <div className="md:col-span-2 space-y-1.5 min-w-0">
                                                 <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Duration</label>
-                                                <input value={med.duration} onChange={(e) => updateMedicine(med.id, 'duration', e.target.value)} placeholder="5 Days" className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-brand-start shadow-sm" />
+                                                <input value={med.duration} onChange={(e) => updateMedicine(med.id, 'duration', e.target.value)} placeholder="5 Days" className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-brand-start shadow-sm" />
                                             </div>
-                                            <div className="md:col-span-3 space-y-1.5">
+                                            <div className="md:col-span-2 space-y-1.5">
                                                 <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-1">Instructions</label>
                                                 <select value={med.instructions} onChange={(e) => updateMedicine(med.id, 'instructions', e.target.value)} className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-[11px] font-bold outline-none focus:border-brand-start cursor-pointer shadow-sm">
                                                     <option>After food</option><option>Before food</option>
@@ -1065,7 +1525,9 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave }) => {
 
                 <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-4 bg-slate-50/50">
                     <button onClick={onClose} className="px-8 py-3 text-slate-500 font-black text-[11px] uppercase tracking-widest">Cancel</button>
-                    <button onClick={handleSave} className="bg-brand-gradient text-white px-10 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-brand-start/20 hover:scale-105 transition-all">Save Prescription</button>
+                    <button onClick={handleSave} className="bg-brand-gradient text-white px-10 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-brand-start/20 hover:scale-105 transition-all">
+                        {initialPrescription ? 'Update Prescription' : 'Save Prescription'}
+                    </button>
                 </div>
             </div>
         </div>
@@ -1077,38 +1539,23 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave }) => {
 const VitalInput = ({ label, val, unit, isEdit, onChange, color, icon }) => {
     const colorTheme = {
         rose: {
-            card: 'bg-rose-50/60 border-rose-100 hover:border-rose-200',
             iconWrap: 'text-rose-500',
-            value: 'text-rose-700',
-            unit: 'text-rose-400',
             inputFocus: 'focus:border-rose-300'
         },
         violet: {
-            card: 'bg-violet-50/60 border-violet-100 hover:border-violet-200',
             iconWrap: 'text-violet-500',
-            value: 'text-violet-700',
-            unit: 'text-violet-400',
             inputFocus: 'focus:border-violet-300'
         },
         amber: {
-            card: 'bg-amber-50/70 border-amber-100 hover:border-amber-200',
             iconWrap: 'text-amber-500',
-            value: 'text-amber-700',
-            unit: 'text-amber-500',
             inputFocus: 'focus:border-amber-300'
         },
         teal: {
-            card: 'bg-teal-50/70 border-teal-100 hover:border-teal-200',
             iconWrap: 'text-teal-500',
-            value: 'text-teal-700',
-            unit: 'text-teal-500',
             inputFocus: 'focus:border-teal-300'
         },
         brand: {
-            card: 'bg-slate-50 border-slate-100 hover:border-slate-300',
             iconWrap: 'text-slate-400 group-hover:text-slate-900',
-            value: 'text-slate-950',
-            unit: 'text-slate-500',
             inputFocus: 'focus:border-brand-start'
         }
     };
@@ -1116,22 +1563,28 @@ const VitalInput = ({ label, val, unit, isEdit, onChange, color, icon }) => {
     const t = colorTheme[color] || colorTheme.brand;
 
     return (
-        <div className={`border-2 rounded-3xl p-5 flex flex-col gap-1.5 transition-all shadow-sm group ${isEdit ? 'border-brand-start bg-brand-start/5' : t.card}`}>
-            <div className="flex items-center justify-between mb-1">
-                <p className="text-[9px] font-black text-slate-400 uppercase tracking-[0.15em]">{label}</p>
-                <div className={`${t.iconWrap} transition-colors`}>{icon}</div>
+        <div
+            className={`min-w-0 border-2 rounded-2xl sm:rounded-3xl p-3 sm:p-4 md:p-5 flex flex-col gap-1 sm:gap-1.5 transition-all shadow-sm group ${isEdit ? 'border-brand-start bg-brand-start/5' : 'bg-white border-slate-200 hover:border-slate-300'}`}
+        >
+            <div className="flex items-center justify-between gap-2 mb-0.5 sm:mb-1 min-w-0">
+                <p className="text-[9px] font-black text-slate-400 uppercase tracking-[0.15em] truncate">{label}</p>
+                <div className={`${t.iconWrap} shrink-0 [&_svg]:w-[18px] [&_svg]:h-[18px] sm:[&_svg]:w-[22px] sm:[&_svg]:h-[22px] transition-colors`}>{icon}</div>
             </div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex flex-col gap-0.5 min-w-0 items-start">
                 {isEdit ? (
                     <input
                         value={val || ''}
                         onChange={(e) => onChange(e.target.value)}
-                        className={`w-full bg-white border-2 border-slate-200 rounded-xl px-3 py-2 text-base font-black text-slate-900 outline-none shadow-inner ${t.inputFocus}`}
+                        className={`w-full min-w-0 bg-white border-2 border-slate-200 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 text-sm sm:text-base font-black text-slate-900 outline-none shadow-inner ${t.inputFocus}`}
                     />
                 ) : (
-                    <span className="text-3xl font-black tracking-tighter text-slate-950">{val || '---'}</span>
+                    <span className="text-xl sm:text-2xl lg:text-[1.6rem] font-black tracking-tighter text-slate-950 leading-none break-words max-w-full">
+                        {val || '---'}
+                    </span>
                 )}
-                <span className="text-[11px] font-black uppercase tracking-tighter text-slate-900">{unit}</span>
+                <span className="text-[10px] font-black uppercase tracking-tighter text-slate-500">
+                    {unit}
+                </span>
             </div>
         </div>
     );
@@ -1202,6 +1655,7 @@ const PrescriptionForm = ({ data, onUpdate }) => {
             id: Date.now(),
             name: name,
             dosage: '',
+            quantity: '1',
             frequency: 'Twice a day',
             duration: '',
             instructions: 'After food'
@@ -1286,6 +1740,18 @@ const PrescriptionForm = ({ data, onUpdate }) => {
                                         onChange={(e) => updateMed(med.id, 'dosage', e.target.value)}
                                         placeholder="e.g. 1 Tablet / 5ml"
                                         className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-[13px] font-bold text-[#1E293B] outline-none focus:border-brand-start transition-all"
+                                    />
+                                </div>
+
+                                {/* Quantity (e.g. strips / tablets prescribed) */}
+                                <div className="space-y-2">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Quantity</label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        value={med.quantity ?? '1'}
+                                        onChange={(e) => updateMed(med.id, 'quantity', e.target.value === '' ? '1' : String(Math.max(1, parseInt(e.target.value, 10) || 1)))}
+                                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-[13px] font-bold text-[#1E293B] outline-none focus:border-brand-start transition-all text-center"
                                     />
                                 </div>
 
@@ -1592,37 +2058,33 @@ const AddReportModal = ({ isOpen, onClose, onSave }) => {
     );
 };
 
-const ReferralCard = ({ referral, patientName }) => (
-    <div className="bg-white border border-slate-100 rounded-[32px] p-8 space-y-6 hover:shadow-lg transition-all group overflow-hidden relative">
-        <div className="flex items-start justify-between">
-            <div className="flex items-center gap-5">
-                <div className="w-16 h-16 bg-rose-50 rounded-3xl flex flex-col items-center justify-center text-rose-600 border border-rose-100 shadow-inner">
-                    <Share2 size={24} />
-                    <span className="text-[8px] font-black uppercase mt-1">Referral</span>
+const ReferralCard = ({ referral, patientName, onView }) => (
+    <div className="bg-white border border-slate-100 rounded-[28px] p-4 sm:p-5 hover:shadow-md transition-all group overflow-hidden relative">
+        <div className="flex items-center justify-between gap-4">
+            <div className="flex items-start gap-3 sm:gap-4 min-w-0">
+                <div className="w-12 h-12 bg-blue-50 rounded-xl flex items-center justify-center text-blue-600 border border-blue-100 shadow-inner shrink-0">
+                    <Share2 size={20} />
                 </div>
-                <div>
-                    <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
-                        {patientName}
-                        <span className="text-slate-300">→</span>
-                        <span className="text-rose-600">{referral.doctorName}</span>
+                <div className="min-w-0">
+                    <p className="text-[9px] font-black uppercase tracking-[0.14em] text-blue-500 mb-1">Referral</p>
+                    <h3 className="font-black text-slate-900 text-sm sm:text-base truncate max-w-[260px] sm:max-w-[360px]">
+                        {referral.id || 'Referral'} · {patientName}
                     </h3>
-                    <div className="flex items-center gap-3 mt-1">
-                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                            {referral.specialization} • {new Date(referral.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                        </p>
-                        <span className="w-1 h-1 bg-slate-200 rounded-full" />
-                        <p className="text-[9px] font-black text-rose-500 bg-rose-50 px-2 py-0.5 rounded-md uppercase">By {referral.referringDoctor}</p>
-                    </div>
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mt-1">
+                        {referral.date ? new Date(referral.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}
+                    </p>
                 </div>
             </div>
-            <button className="p-3 text-slate-300 hover:text-rose-500 hover:bg-rose-50 rounded-2xl transition-all">
-                <ArrowRight size={20} />
-            </button>
-        </div>
 
-        <div className="bg-slate-50 p-6 rounded-[28px] border-l-4 border-rose-400 relative">
-            <p className="text-[10px] font-black text-rose-600 uppercase tracking-widest mb-3">Clinical Objective</p>
-            <p className="text-sm font-medium italic text-slate-600 leading-relaxed">"{referral.reason}"</p>
+            {onView && (
+                <button
+                    type="button"
+                    onClick={() => onView(referral)}
+                    className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-5 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95 shrink-0"
+                >
+                    View
+                </button>
+            )}
         </div>
     </div>
 );
@@ -1644,6 +2106,8 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
     const [doctorSuggestions, setDoctorSuggestions] = useState([]);
     const [referringDoctorSuggestions, setReferringDoctorSuggestions] = useState([]);
     const [patientSuggestions, setPatientSuggestions] = useState([]);
+    const [referringDoctorMenuOpen, setReferringDoctorMenuOpen] = useState(false);
+    const [doctorMenuOpen, setDoctorMenuOpen] = useState(false);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -1661,6 +2125,8 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
         setDoctorSuggestions([]);
         setReferringDoctorSuggestions([]);
         setPatientSuggestions([]);
+        setReferringDoctorMenuOpen(false);
+        setDoctorMenuOpen(false);
     }, [isOpen, currentPatientName, currentReferringDoctor]);
 
     const DOCTORS_DATA = [
@@ -1677,7 +2143,7 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
 
     return (
         <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white w-full max-w-[550px] max-h-[90vh] rounded-[48px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+            <div className="bg-white w-full max-w-[550px] max-h-[90vh] min-h-0 rounded-[48px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
                 <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                     <div className="flex items-center gap-4">
                         <div className="w-12 h-12 bg-rose-600 text-white rounded-2xl flex items-center justify-center">
@@ -1693,7 +2159,8 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                     </button>
                 </div>
 
-                <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar pb-16">
+                <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+                <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-8 space-y-6 pb-4">
                     {/* Patient Autocomplete */}
                     <div className="space-y-2 relative z-[220]">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Select Patient</label>
@@ -1733,32 +2200,63 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                         </div>
                     </div>
 
-                    {/* Referring Doctor Autocomplete */}
+                    {/* Referring Doctor — search / pick from list (same data as before) */}
                     <div className="space-y-2 relative z-[215]">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referring Doctor (Issuer)</label>
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referring Doctor</label>
                         <div className="relative">
                             <input
                                 value={referringDoctorInput}
                                 onChange={e => {
                                     const val = e.target.value;
                                     setReferringDoctorInput(val);
-                                    if (val.length > 0) {
-                                        setReferringDoctorSuggestions(DOCTORS_DATA.filter(d => d.name.toLowerCase().includes(val.toLowerCase())));
-                                    } else setReferringDoctorSuggestions([]);
+                                    setFormData((prev) => ({ ...prev, referringDoctor: val.trim() }));
+                                    const q = val.trim().toLowerCase();
+                                    if (q.length > 0) {
+                                        setReferringDoctorSuggestions(
+                                            DOCTORS_DATA.filter(
+                                                (d) =>
+                                                    d.name.toLowerCase().includes(q) ||
+                                                    d.spec.toLowerCase().includes(q)
+                                            )
+                                        );
+                                    } else {
+                                        setReferringDoctorSuggestions([...DOCTORS_DATA]);
+                                    }
+                                }}
+                                onFocus={() => {
+                                    setReferringDoctorMenuOpen(true);
+                                    const q = referringDoctorInput.trim().toLowerCase();
+                                    setReferringDoctorSuggestions(
+                                        q.length > 0
+                                            ? DOCTORS_DATA.filter(
+                                                  (d) =>
+                                                      d.name.toLowerCase().includes(q) ||
+                                                      d.spec.toLowerCase().includes(q)
+                                              )
+                                            : [...DOCTORS_DATA]
+                                    );
+                                }}
+                                onBlur={() => {
+                                    window.setTimeout(() => {
+                                        setReferringDoctorMenuOpen(false);
+                                    }, 180);
                                 }}
                                 className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
                                 placeholder="Search referring doctor..."
                             />
-                            {referringDoctorSuggestions.length > 0 && (
+                            {referringDoctorMenuOpen && referringDoctorSuggestions.length > 0 && (
                                 <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
-                                    <div className="max-h-48 overflow-y-auto custom-scrollbar">
-                                        {referringDoctorSuggestions.map(d => (
+                                    <div className="max-h-52 overflow-y-auto custom-scrollbar">
+                                        {referringDoctorSuggestions.map((d) => (
                                             <button
+                                                type="button"
                                                 key={d.name}
+                                                onMouseDown={(e) => e.preventDefault()}
                                                 onClick={() => {
                                                     setReferringDoctorInput(d.name);
-                                                    setFormData({ ...formData, referringDoctor: d.name });
+                                                    setFormData((prev) => ({ ...prev, referringDoctor: d.name }));
                                                     setReferringDoctorSuggestions([]);
+                                                    setReferringDoctorMenuOpen(false);
                                                 }}
                                                 className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
                                             >
@@ -1772,32 +2270,74 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                         </div>
                     </div>
 
-                    {/* Doctor Autocomplete (Referred To) */}
+                    {/* Referred to — type custom specialist OR pick from dropdown */}
                     <div className="space-y-2 relative z-[210]">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referred To (Specialist)</label>
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referred to (Specialist)</label>
                         <div className="relative">
                             <input
                                 value={doctorInput}
                                 onChange={e => {
                                     const val = e.target.value;
                                     setDoctorInput(val);
-                                    if (val.length > 0) {
-                                        setDoctorSuggestions(DOCTORS_DATA.filter(d => d.name.toLowerCase().includes(val.toLowerCase()) || d.spec.toLowerCase().includes(val.toLowerCase())));
-                                    } else setDoctorSuggestions([]);
+                                    const match = DOCTORS_DATA.find(
+                                        (d) => d.name.toLowerCase() === val.trim().toLowerCase()
+                                    );
+                                    setFormData((prev) => ({
+                                        ...prev,
+                                        doctorName: val.trim(),
+                                        specialization: match ? match.spec : ''
+                                    }));
+                                    const q = val.trim().toLowerCase();
+                                    if (q.length > 0) {
+                                        setDoctorSuggestions(
+                                            DOCTORS_DATA.filter(
+                                                (d) =>
+                                                    d.name.toLowerCase().includes(q) ||
+                                                    d.spec.toLowerCase().includes(q)
+                                            )
+                                        );
+                                    } else {
+                                        setDoctorSuggestions([...DOCTORS_DATA]);
+                                    }
+                                }}
+                                onFocus={() => {
+                                    setDoctorMenuOpen(true);
+                                    const q = doctorInput.trim().toLowerCase();
+                                    setDoctorSuggestions(
+                                        q.length > 0
+                                            ? DOCTORS_DATA.filter(
+                                                  (d) =>
+                                                      d.name.toLowerCase().includes(q) ||
+                                                      d.spec.toLowerCase().includes(q)
+                                              )
+                                            : [...DOCTORS_DATA]
+                                    );
+                                }}
+                                onBlur={() => {
+                                    window.setTimeout(() => {
+                                        setDoctorMenuOpen(false);
+                                    }, 180);
                                 }}
                                 className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
-                                placeholder="Search doctor or specialty..."
+                                placeholder="Search or type specialist / doctor..."
                             />
-                            {doctorSuggestions.length > 0 && (
+                            {doctorMenuOpen && doctorSuggestions.length > 0 && (
                                 <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
-                                    <div className="max-h-48 overflow-y-auto custom-scrollbar">
-                                        {doctorSuggestions.map(d => (
+                                    <div className="max-h-52 overflow-y-auto custom-scrollbar">
+                                        {doctorSuggestions.map((d) => (
                                             <button
+                                                type="button"
                                                 key={d.name}
+                                                onMouseDown={(e) => e.preventDefault()}
                                                 onClick={() => {
                                                     setDoctorInput(d.name);
-                                                    setFormData({ ...formData, doctorName: d.name, specialization: d.spec });
+                                                    setFormData((prev) => ({
+                                                        ...prev,
+                                                        doctorName: d.name,
+                                                        specialization: d.spec
+                                                    }));
                                                     setDoctorSuggestions([]);
+                                                    setDoctorMenuOpen(false);
                                                 }}
                                                 className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
                                             >
@@ -1821,24 +2361,42 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                             placeholder="Explain the clinical necessity..."
                         />
                     </div>
-
-                    <div className="space-y-6 relative z-[200]">
-                        <div className="space-y-2">
-                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referral Date</label>
-                            <input type="date" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-xs font-black outline-none focus:border-rose-400 transition-all shadow-sm" />
-                        </div>
-                    </div>
                 </div>
 
-                <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-3 bg-slate-50/50">
+                {/* Outside scroll: native date picker is not clipped by overflow; layout stable on large / full-screen viewports */}
+                <div className="flex-shrink-0 px-8 pb-6 pt-2 border-t border-slate-100 bg-slate-50/40">
+                    <div className="space-y-2 max-w-full min-w-0">
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referral Date</label>
+                        <input
+                            type="date"
+                            value={formData.date}
+                            onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                            className="w-full max-w-full min-h-[52px] box-border bg-slate-50 border-2 border-slate-100 rounded-2xl px-4 sm:px-6 py-3 text-sm font-black text-slate-700 [color-scheme:light] outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70 hover:[&::-webkit-calendar-picker-indicator]:opacity-100"
+                        />
+                    </div>
+                </div>
+                </div>
+
+                <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-3 bg-slate-50/50 shrink-0">
                     <button onClick={onClose} className="px-6 py-3 text-slate-500 font-bold text-[11px] uppercase tracking-widest">Cancel</button>
                     <button
                         onClick={() => {
-                            if (!formData.doctorName || !formData.patientName || !formData.referringDoctor) return;
-                            onSave({ ...formData, id: `REF-${Date.now()}` });
+                            const referring = (referringDoctorInput || formData.referringDoctor || '').trim();
+                            const specialist = (doctorInput || formData.doctorName || '').trim();
+                            if (!formData.patientName || !referring || !specialist) return;
+                            onSave({
+                                ...formData,
+                                referringDoctor: referring,
+                                doctorName: specialist,
+                                id: `REF-${Date.now()}`
+                            });
                             onClose();
                         }}
-                        disabled={!formData.doctorName || !formData.patientName || !formData.referringDoctor}
+                        disabled={
+                            !formData.patientName ||
+                            !(referringDoctorInput || formData.referringDoctor || '').trim() ||
+                            !(doctorInput || formData.doctorName || '').trim()
+                        }
                         className="bg-rose-600 disabled:opacity-50 text-white px-10 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-rose-600/20 hover:scale-105 active:scale-95 transition-all"
                     >
                         Issue Referral
@@ -1849,7 +2407,7 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
     );
 };
 
-const BillCard = ({ bill }) => (
+const BillCard = ({ bill, onView }) => (
     <div className="bg-white border border-slate-100 rounded-[32px] p-8 space-y-6 hover:shadow-lg transition-all group overflow-hidden relative">
         <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
@@ -1879,32 +2437,190 @@ const BillCard = ({ bill }) => (
             <div className="text-right">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{new Date(bill.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
                 <p className="text-xl font-black text-slate-900 mt-1">₹{bill.total.toFixed(2)}</p>
+                <button
+                    type="button"
+                    onClick={onView}
+                    className="mt-3 bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-6 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95"
+                >
+                    View
+                </button>
             </div>
-        </div>
-
-        <div className="bg-slate-50 p-6 rounded-[28px] space-y-3">
-            {(bill.items || []).map((item, idx) => (
-                <div key={idx} className="flex justify-between items-center text-xs font-bold">
-                    <span className="text-slate-500">{item.desc}</span>
-                    <span className="text-slate-900 tracking-tight">₹{(parseFloat(item.price) || 0).toFixed(2)}</span>
-                </div>
-            ))}
         </div>
     </div>
 );
+
+const BillDetailsModal = ({ bill, onClose }) => {
+    if (!bill) return null;
+    const items = Array.isArray(bill.items) ? bill.items : [];
+    const totalAmount = (parseFloat(bill.total) || 0).toFixed(2);
+    const invoiceDate = bill.date
+        ? new Date(bill.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+        : '—';
+    const status = bill.status || 'Paid';
+    const paymentMode = bill.paymentMode || 'Cash';
+
+    return (
+        <div className="fixed inset-0 z-[220] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-[#f4f7fb] w-full max-w-5xl max-h-[90vh] rounded-[28px] shadow-2xl overflow-hidden flex flex-col">
+                <div className="bg-gradient-to-r from-[#1f6e96] to-[#2ca6ac] text-white px-6 py-5 flex items-start justify-between">
+                    <div>
+                        <p className="text-4xl font-black leading-none">Medoho</p>
+                        <p className="text-xs font-black mt-2">{bill.hospitalName || 'Medoho Health Clinic'}</p>
+                        <p className="text-[10px] text-white/80 mt-1">{bill.hospitalAddress || 'Sector 12, Ahmedabad'}</p>
+                        <p className="text-[10px] text-white/80 mt-1">{bill.phone || '—'}</p>
+                    </div>
+                    <div className="text-right">
+                        <p className="text-5xl font-black leading-none">INVOICE</p>
+                        <p className="text-sm font-black mt-2">{bill.id || '—'}</p>
+                        <span className="inline-flex mt-2 rounded-full bg-[#ddf7e5] px-3 py-1 text-[11px] font-black uppercase text-[#15803d]">
+                            {status}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="px-6 py-4 bg-white/80 border-b border-slate-200 flex items-center justify-between">
+                    <div>
+                        <p className="text-[9px] text-slate-400 uppercase tracking-widest font-black">Invoice date</p>
+                        <p className="text-sm text-slate-900 font-black mt-1">{invoiceDate}</p>
+                    </div>
+                    <div>
+                        <p className="text-[9px] text-slate-400 uppercase tracking-widest font-black">Attending doctor</p>
+                        <p className="text-sm text-slate-900 font-black mt-1">{bill.doctorName || 'Dr. Assigned'}</p>
+                    </div>
+                    <div>
+                        <p className="text-[9px] text-slate-400 uppercase tracking-widest font-black">Department</p>
+                        <p className="text-sm text-slate-900 font-black mt-1">{bill.department || 'General Medicine'}</p>
+                    </div>
+                    <button onClick={onClose} className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+                        <X size={18} />
+                    </button>
+                </div>
+
+                <div className="p-6 overflow-y-auto space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="rounded-[18px] border border-slate-200 bg-white p-4">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Patient information</p>
+                            <div className="space-y-2 text-[12px]">
+                                <div className="flex justify-between"><span className="text-slate-500">Name</span><span className="font-black">{bill.patientName || '—'}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Patient ID</span><span className="font-black">{bill.patientId || '—'}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Age</span><span className="font-black">{bill.patientAge ? `${bill.patientAge} yrs` : '—'}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Gender</span><span className="font-black">{bill.patientGender || '—'}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Phone</span><span className="font-black">{bill.patientPhone || '—'}</span></div>
+                            </div>
+                        </div>
+                        <div className="rounded-[18px] border border-slate-200 bg-white p-4">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Billing summary</p>
+                            <div className="space-y-2 text-[12px]">
+                                <div className="flex justify-between"><span className="text-slate-500">Invoice no.</span><span className="font-black">{bill.id || '—'}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Issue date</span><span className="font-black">{invoiceDate}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Status</span><span className="font-black text-[#15803d]">{status}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Payment via</span><span className="font-black">{paymentMode}</span></div>
+                                <div className="mt-3 pt-3 border-t border-slate-200 flex justify-between items-center">
+                                    <span className="text-lg font-black">Total</span>
+                                    <span className="text-3xl font-black text-[#1a6b8a]">₹{totalAmount}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="rounded-[18px] border border-slate-200 bg-white overflow-hidden">
+                        <p className="px-4 py-3 text-[11px] uppercase tracking-widest font-black text-slate-500 bg-slate-50">Fee breakdown</p>
+                        <table className="w-full text-left border-collapse">
+                            <thead>
+                                <tr className="bg-gradient-to-r from-[#1f6e96] to-[#2ca6ac] text-white">
+                                    <th className="px-4 py-2.5 text-[10px] font-black uppercase">#</th>
+                                    <th className="px-4 py-2.5 text-[10px] font-black uppercase">Fee type</th>
+                                    <th className="px-4 py-2.5 text-[10px] font-black uppercase">Description</th>
+                                    <th className="px-4 py-2.5 text-[10px] font-black uppercase text-right">Amount</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {items.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={4} className="px-4 py-6 text-center text-sm text-slate-400">No line items.</td>
+                                    </tr>
+                                ) : (
+                                    items.map((item, idx) => (
+                                        <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
+                                            <td className="px-4 py-2.5 text-sm font-bold">{idx + 1}</td>
+                                            <td className="px-4 py-2.5 text-sm font-bold">{item.type || 'Other Charges'}</td>
+                                            <td className="px-4 py-2.5 text-sm text-slate-700">{item.desc || '—'}</td>
+                                            <td className="px-4 py-2.5 text-sm font-black text-right">₹{(parseFloat(item.price) || 0).toFixed(2)}</td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                        <div className="px-4 py-3 bg-gradient-to-r from-[#1f6e96] to-[#2ca6ac] text-white flex justify-between items-center">
+                            <span className="text-sm uppercase tracking-widest font-black">Total amount</span>
+                            <span className="text-2xl font-black">₹{totalAmount}</span>
+                        </div>
+                    </div>
+
+                    <div className="rounded-[16px] border border-[#bfe9d7] bg-[#edf9f1] px-5 py-4 flex items-center justify-between">
+                        <div>
+                            <p className="text-[10px] uppercase tracking-widest text-[#15803d] font-black">Payment mode</p>
+                            <p className="text-2xl font-black text-[#0f172a] mt-1">{paymentMode}</p>
+                            <p className="text-[10px] text-[#15803d]">Payment received via {paymentMode}</p>
+                        </div>
+                        <div className="text-right">
+                            <p className="text-[10px] text-slate-500">Amount paid</p>
+                            <p className="text-4xl leading-none font-black text-[#16a34a]">₹{totalAmount}</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="px-6 py-4 border-t border-slate-200 flex items-end justify-between bg-white">
+                    <p className="text-[10px] text-slate-500 font-bold">
+                        Note: This is a computer-generated invoice and does not require a physical signature.
+                    </p>
+                    <div className="text-right">
+                        <p className="text-[9px] uppercase tracking-widest text-slate-400 font-black">Powered by</p>
+                        <p className="text-xl text-[#1a6b8a] font-black leading-none mt-1">Medoho</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
 
 const buildInvoiceDefaults = (p) => {
     const doc =
         (p && (p.doctorName || p.attendingDoctor || p.primaryDoctor)) ||
         'Dr. Assigned';
+
+    let hospitalAddress = '';
+    let clinicPhone = '';
+    try {
+        const org = getOrganizationProfile();
+        const hp = readHospitalProfileLocal();
+        hospitalAddress =
+            (hp?.address && String(hp.address).trim()) ||
+            (org?.address && String(org.address).trim()) ||
+            [org?.addressLine, org?.area, org?.city, org?.state, org?.pincode].filter(Boolean).join(', ') ||
+            '';
+        clinicPhone =
+            (hp?.phone && String(hp.phone).trim()) ||
+            (org?.contactNumber && String(org.contactNumber).trim()) ||
+            (Array.isArray(org?.phones) && org.phones[0] ? String(org.phones[0]).trim() : '') ||
+            '';
+    } catch {
+        /* ignore */
+    }
+    if (!hospitalAddress) {
+        hospitalAddress = 'Add clinic address in Organization / Hospital profile';
+    }
+    if (!clinicPhone) clinicPhone = '—';
+
     return {
         doctorName: doc,
         hospitalName: (p && (p.hospitalName || p.clinicName)) || 'Medoho Health Clinic',
-        address: (p && p.address) || 'Sector 12, Gandhinagar, Gujarat 382012',
-        phone: (p && (p.hospitalPhone || p.emergencyContact)) || '+91 9876500000',
+        hospitalAddress,
+        phone: clinicPhone,
         patientName: (p && p.name) || '',
         patientPhone: (p && p.phone) || '',
         patientEmail: (p && p.email) || '',
+        patientAddress: (p && p.address) || '',
         patientAge: p && p.age !== undefined && p.age !== null ? String(p.age) : '',
         patientGender: (p && p.gender) || 'Male',
         items: [{ type: 'Consultation Fees', desc: 'General Consultation', price: '500' }],
@@ -1983,14 +2699,26 @@ const AddBillModal = ({ isOpen, onClose, onSave, patient }) => {
                                 <input value={invoiceData.hospitalName} onChange={e => setInvoiceData({ ...invoiceData, hospitalName: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" />
                             </div>
                         </div>
-                        <div className="space-y-2">
-                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Address</label>
-                            <input value={invoiceData.address} onChange={e => setInvoiceData({ ...invoiceData, address: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" />
-                        </div>
-                        <div className="grid grid-cols-2 gap-5">
-                            <div className="space-y-2">
-                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Phone</label>
-                                <input value={invoiceData.phone} onChange={e => setInvoiceData({ ...invoiceData, phone: e.target.value })} className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all" />
+                        <div className="rounded-[24px] border-2 border-[#F1F3F9] bg-[#FAFBFF]/60 p-5">
+                            <div className="flex flex-col sm:flex-row gap-4 sm:gap-5 sm:items-end">
+                                <div className="space-y-2 flex-1 min-w-0">
+                                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Clinic / hospital address</label>
+                                    <input
+                                        value={invoiceData.hospitalAddress}
+                                        onChange={(e) => setInvoiceData({ ...invoiceData, hospitalAddress: e.target.value })}
+                                        className="w-full bg-white border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all"
+                                        placeholder="Facility address (from profile or edit here)"
+                                    />
+                                </div>
+                                <div className="space-y-2 w-full sm:w-[220px] shrink-0">
+                                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Clinic phone</label>
+                                    <input
+                                        value={invoiceData.phone}
+                                        onChange={(e) => setInvoiceData({ ...invoiceData, phone: e.target.value })}
+                                        className="w-full bg-white border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all"
+                                        placeholder="Hospital reception / billing contact"
+                                    />
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -2037,6 +2765,16 @@ const AddBillModal = ({ isOpen, onClose, onSave, patient }) => {
                                     <option value="Other">Other</option>
                                 </select>
                             </div>
+                        </div>
+
+                        <div className="space-y-2">
+                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Residential address</label>
+                            <input
+                                value={invoiceData.patientAddress}
+                                onChange={(e) => setInvoiceData({ ...invoiceData, patientAddress: e.target.value })}
+                                className="w-full bg-[#FAFBFF] border-2 border-[#F1F3F9] rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 outline-none focus:border-[#2ab5b5] transition-all"
+                                placeholder="Patient address (from profile)"
+                            />
                         </div>
                     </div>
 
@@ -2269,6 +3007,10 @@ const AddBillModal = ({ isOpen, onClose, onSave, patient }) => {
                                 paymentMode: invoiceData.paymentMode,
                                 doctorName: invoiceData.doctorName,
                                 hospitalName: invoiceData.hospitalName,
+                                address: invoiceData.hospitalAddress,
+                                hospitalAddress: invoiceData.hospitalAddress,
+                                patientAddress: invoiceData.patientAddress,
+                                phone: invoiceData.phone,
                                 ...(splitPayments ? { splitPayments } : {})
                             });
                             onClose();
@@ -2284,33 +3026,143 @@ const AddBillModal = ({ isOpen, onClose, onSave, patient }) => {
     );
 };
 
-const FollowUpCard = ({ followup }) => (
-    <div className="bg-slate-50 border border-slate-100 rounded-[32px] p-6 flex items-center justify-between group hover:border-indigo-100 hover:bg-white hover:shadow-lg hover:shadow-indigo-500/5 transition-all duration-300">
-        <div className="flex items-center gap-6">
-            <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center border border-slate-100 shadow-sm text-indigo-600 group-hover:scale-110 transition-transform">
+const FollowUpCard = ({ followup, onView }) => (
+    <div className="bg-slate-50 border border-slate-100 rounded-[32px] p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group hover:border-indigo-100 hover:bg-white hover:shadow-lg hover:shadow-indigo-500/5 transition-all duration-300">
+        <div className="flex items-center gap-4 sm:gap-6 min-w-0">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white rounded-2xl flex items-center justify-center border border-slate-100 shadow-sm text-indigo-600 shrink-0 group-hover:scale-110 transition-transform">
                 {followup.type === 'Video Consultation' ? <Video size={24} /> : <User size={24} />}
             </div>
-            <div>
-                <h4 className="font-black text-slate-900 text-base">{followup.reason || 'Regular Follow-up'}</h4>
-                <div className="flex items-center gap-3 mt-1.5 font-bold tracking-tight">
+            <div className="min-w-0">
+                <h4 className="font-black text-slate-900 text-sm sm:text-base truncate">{followup.reason || 'Regular Follow-up'}</h4>
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-1.5 font-bold tracking-tight">
                     <span className="flex items-center gap-1.5 text-xs text-indigo-600">
                         <Calendar size={14} />
                         {new Date(followup.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
                     </span>
-                    <span className="text-slate-200">|</span>
+                    <span className="text-slate-200 hidden sm:inline">|</span>
                     <span className="flex items-center gap-1.5 text-xs text-slate-500">
                         <Clock size={14} /> {followup.time}
                     </span>
-                    <span className="text-slate-200">|</span>
+                    <span className="text-slate-200 hidden sm:inline">|</span>
                     <span className="text-[10px] text-slate-400 uppercase tracking-widest bg-slate-100 px-2 py-0.5 rounded-md">{followup.type}</span>
                 </div>
             </div>
         </div>
-        <button className="w-10 h-10 rounded-xl bg-white border border-slate-100 flex items-center justify-center text-slate-400 hover:text-indigo-600 hover:border-indigo-200 transition-all opacity-0 group-hover:opacity-100 translate-x-4 group-hover:translate-x-0">
-            <ArrowRight size={18} />
-        </button>
+        {onView && (
+            <button
+                type="button"
+                onClick={() => onView(followup)}
+                className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-6 sm:px-8 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95 shrink-0 self-end sm:self-auto"
+            >
+                VIEW
+            </button>
+        )}
     </div>
 );
+
+const FollowUpDetailsModal = ({ followUp, onClose }) => {
+    if (!followUp) return null;
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[440px] rounded-[32px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+                <div className="bg-indigo-600 p-6 text-white flex justify-between items-start gap-3">
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2 font-black text-lg tracking-tight">
+                            <Calendar size={20} />
+                            Follow-up details
+                        </div>
+                        <p className="text-xs sm:text-sm uppercase tracking-[0.12em] font-black text-indigo-100 mt-1.5 leading-snug">
+                            {new Date(followUp.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} · {followUp.time}
+                        </p>
+                    </div>
+                    <button type="button" onClick={onClose} className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 shrink-0">
+                        <X size={14} />
+                    </button>
+                </div>
+                <div className="p-6 space-y-5">
+                    <div>
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Consultation type</p>
+                        <p className="text-sm font-black text-slate-800">{followUp.type || '—'}</p>
+                    </div>
+                    <div>
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Reason / notes</p>
+                        <p className="text-sm font-bold text-slate-700 leading-relaxed">{followUp.reason || 'Regular follow-up'}</p>
+                    </div>
+                </div>
+                <div className="p-6 pt-0">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="w-full py-4 rounded-2xl border-2 border-slate-100 font-black text-[#1E293B] text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-colors"
+                    >
+                        Close
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const ReferralDetailsModal = ({ referral, patientName, patientId, onClose }) => {
+    if (!referral) return null;
+    return (
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="relative w-full max-w-3xl max-h-[92vh] overflow-hidden rounded-[28px] shadow-2xl border border-[#E2E8F0] flex flex-col bg-white">
+                <div className="bg-gradient-to-r from-[#2ab5b5] to-[#1a6b8a] px-6 py-5 flex items-start justify-between gap-4 shrink-0">
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-100">Referral Preview</p>
+                        <h3 className="text-white text-xl font-black leading-tight mt-1">
+                            {referral.id || 'Referral Details'}
+                        </h3>
+                        <p className="text-cyan-100 text-xs font-bold mt-1.5">
+                            {patientName || referral.patientName || '-'} · ID: {patientId || '-'}
+                        </p>
+                        <p className="mt-2 inline-flex max-w-full items-center rounded-lg bg-white/15 px-2.5 py-1 text-[10px] font-black text-cyan-50">
+                            <span className="truncate">
+                                {referral.referringDoctor || '-'} {'->'} {patientName || referral.patientName || '-'} {'->'} {referral.doctorName || '-'}
+                            </span>
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="h-9 w-9 rounded-xl bg-white/15 text-white hover:bg-white/25 flex items-center justify-center"
+                        aria-label="Close referral preview"
+                    >
+                        <X size={18} />
+                    </button>
+                </div>
+
+                <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Referral Date</p>
+                            <p className="text-sm font-black text-[#1E293B]">
+                                {referral.date ? new Date(referral.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}
+                            </p>
+                        </div>
+                        <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Specialization</p>
+                            <p className="text-sm font-black text-[#1E293B]">{referral.specialization || '-'}</p>
+                        </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">From / To</p>
+                        <p className="text-sm font-bold text-[#1E293B] leading-relaxed">
+                            {referral.referringDoctor || '-'} {'->'} {referral.doctorName || '-'}
+                        </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Referral Reason</p>
+                        <p className="text-sm font-medium text-[#334155] leading-relaxed">{referral.reason || 'No reason provided.'}</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
 
 const AddFollowUpModal = ({ isOpen, onClose, onSave, patientName }) => {
     const timeSlots = Array.from({ length: 24 * 4 }, (_, i) => {

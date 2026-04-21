@@ -1,10 +1,11 @@
 ﻿import React, { useMemo, useState } from 'react';
-import { Download, FileClock, Search, Calendar, Eye, X, ChevronDown } from 'lucide-react';
+import { Download, FileClock, Search, Calendar, Eye, X, ChevronDown, FileText, Stethoscope, Pill, Share2, FileSearch, Users2, CalendarClock } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { getPatientList } from '../patients/mockPatientStore';
 import { matchesMultiWordQuery } from '../../utils/textSearch';
 import { parseRecordDate, isDateInExportRange, exportRangeLabel } from '../../utils/exportDateRange';
 import ReportExportModal from '../reports/components/ReportExportModal';
+import ReportPreviewModal from '../reports/components/ReportPreviewModal';
 
 const typeStyles = {
   Prescription: 'bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE]',
@@ -148,6 +149,11 @@ const HistoryPage = () => {
   const [downloadAllOpen, setDownloadAllOpen] = useState(false);
   const [downloadMenuFor, setDownloadMenuFor] = useState(null);
   const [downloadConfig, setDownloadConfig] = useState(null); // { patient, category }
+  const [previewPrescription, setPreviewPrescription] = useState(null);
+  const [previewReport, setPreviewReport] = useState(null);
+  const [previewFollowUp, setPreviewFollowUp] = useState(null);
+  const [previewReferral, setPreviewReferral] = useState(null);
+  const [previewBilling, setPreviewBilling] = useState(null);
 
   const patients = useMemo(() => getPatientList(), []);
 
@@ -177,6 +183,7 @@ const HistoryPage = () => {
           date: pr.date || '-',
           title: pr.id || 'Prescription',
           details: `${pr.doctorName || 'Doctor'} · Medicines: ${medicineNames || 'N/A'}`,
+          source: pr,
         });
       });
 
@@ -188,6 +195,7 @@ const HistoryPage = () => {
             date: r.date || '-',
             title: r.name || r.id || 'Report',
             details: `${r.type || 'Clinical'} · ${r.size || '-'}`,
+            source: r,
           });
           return;
         }
@@ -199,6 +207,7 @@ const HistoryPage = () => {
             details: entry.details,
             link: entry.link,
             linkLabel: entry.linkLabel,
+            source: r,
           });
         });
       });
@@ -209,6 +218,7 @@ const HistoryPage = () => {
           date: fu.date || fu.followUpDate || '-',
           title: fu.id || 'Follow-up',
           details: `${fu.reason || '-'} · ${fu.status || 'Pending'}`,
+          source: fu,
         });
       });
 
@@ -218,6 +228,7 @@ const HistoryPage = () => {
           date: rf.date || '-',
           title: rf.id || 'Referral',
           details: `${rf.doctorName || rf.toName || '-'} · ${rf.reason || '-'}`,
+          source: rf,
         });
       });
 
@@ -228,6 +239,7 @@ const HistoryPage = () => {
           date: b.date || '-',
           title: b.id || b.title || 'Invoice',
           details: `INR ${Number(b.total || 0).toLocaleString('en-IN')} · ${b.status || '-'}`,
+          source: b,
           ...(billLink
             ? {
                 link: billLink,
@@ -261,6 +273,7 @@ const HistoryPage = () => {
         referrals,
         bills,
         eventDates,
+        visitCount: typeof p.visitCount === 'number' && p.visitCount >= 1 ? p.visitCount : 1,
         counts: {
           prescriptions: prescriptions.length,
           reports: reports.length,
@@ -565,6 +578,40 @@ const HistoryPage = () => {
     buildAllPatientsPdf(rowsInRange, exportRangeLabel(preset));
   };
 
+  const downloadPreviewPrescription = () => {
+    if (!previewPrescription?.rx) return;
+    const rx = previewPrescription.rx;
+    const meds = asArray(rx.medicines)
+      .map((m, i) => {
+        const dose = m?.dosage || m?.dose || '-';
+        const freq = m?.frequency || '-';
+        const duration = m?.duration || '-';
+        const instruction = m?.instructions || m?.instruction || '-';
+        return `${i + 1}. ${m?.name || '-'} | Dose: ${dose} | Freq: ${freq} | Duration: ${duration} | Instruction: ${instruction}`;
+      })
+      .join('\n');
+    const body = [
+      `Prescription: ${rx.id || 'RX'}`,
+      `Patient: ${previewPrescription.patient?.name || '-'}`,
+      `Patient ID: ${previewPrescription.patient?.id || '-'}`,
+      `Date: ${rx.date || '-'}`,
+      `Doctor: ${rx.doctorName || 'Dr. Practitioner'}`,
+      `Diagnosis: ${rx.diagnosis || '-'}`,
+      '',
+      'Medicines:',
+      meds || '-',
+      '',
+      `Notes: ${rx.notes || 'No additional notes.'}`,
+    ].join('\n');
+    const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${rx.id || 'Prescription'}_${previewPrescription.patient?.id || 'Patient'}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] p-8 lg:p-10">
       <ReportExportModal
@@ -588,9 +635,9 @@ const HistoryPage = () => {
           <button
             type="button"
             onClick={() => setDownloadAllOpen(true)}
-            className="bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white py-3.5 px-7 rounded-2xl font-black text-sm tracking-wide flex items-center gap-2 shadow-lg shadow-[#1a6b8a]/20 hover:brightness-105 transition-all"
+            className="bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
           >
-            <Download size={18} /> Download All
+            <Download size={18} /> Download Excel
           </button>
         </div>
 
@@ -635,60 +682,86 @@ const HistoryPage = () => {
           ) : (
             filteredPatients.map((p) => (
               <div key={p.id} className="bg-white border border-[#E2E8F0] rounded-3xl p-5 shadow-sm flex flex-col lg:flex-row gap-4 lg:items-center justify-between">
-                <div className="flex items-start gap-4 min-w-0">
+                <div className="flex items-start gap-4 min-w-0 w-full">
                   <img
                     src={`https://ui-avatars.com/api/?name=${encodeURIComponent(p.name)}&background=1a6b8a&color=fff&size=128&bold=true`}
                     alt={p.name}
                     className="w-14 h-14 rounded-2xl object-cover shadow-sm border border-[#E2E8F0]"
                   />
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <h3 className="text-[17px] font-black text-[#1E293B] leading-tight">{p.name}</h3>
                     <p className="text-[12px] font-bold text-[#64748B] mt-1">{p.id} · {p.age}Y · {p.gender}</p>
                     <p className="text-[12px] font-semibold text-[#94A3B8] mt-1 truncate">
                       {p.department} · {p.phone} · Joined {p.joinDate}
                     </p>
-                    <div className="flex flex-wrap gap-2 mt-2">
-                      <span className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1">P: {p.counts.prescriptions}</span>
-                      <span className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1">R: {p.counts.reports}</span>
-                      <span className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1">FU: {p.counts.followUps}</span>
-                      <span className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1">REF: {p.counts.referrals}</span>
-                      <span className="text-[10px] font-black bg-[#E8F5F9] text-[#1a6b8a] border border-[#cfe9f1] rounded-full px-2.5 py-1">Total: {p.counts.total}</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveViewTab('Prescription');
-                      setSelectedPatient(p);
-                    }}
-                    className="bg-white border border-[#E2E8F0] text-[#1a6b8a] py-2.5 px-4 rounded-xl text-[12px] font-black flex items-center gap-2 hover:border-[#1a6b8a] hover:bg-[#1a6b8a]/5"
-                  >
-                    <Eye size={14} /> View
-                  </button>
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setDownloadMenuFor(downloadMenuFor === p.id ? null : p.id)}
-                      className="bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white py-2.5 px-4 rounded-xl text-[12px] font-black flex items-center gap-2 hover:brightness-105"
-                    >
-                      <Download size={14} /> Download History <ChevronDown size={13} />
-                    </button>
-                    {downloadMenuFor === p.id && (
-                      <div className="absolute right-0 mt-2 w-44 bg-white border border-[#E2E8F0] rounded-xl shadow-xl z-20 overflow-hidden">
-                        {['All', 'Prescription', 'Reports', 'Follow-ups', 'Billing', 'Referral'].map((opt) => (
+                    <div className="flex flex-wrap items-center gap-2 mt-2 w-full">
+                      <span
+                        title="Total prescriptions"
+                        className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1 inline-flex items-center gap-1.5"
+                      >
+                        <FileText size={12} className="text-[#0f766e]" /> {p.counts.prescriptions}
+                      </span>
+                      <span
+                        title="Total reports"
+                        className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1 inline-flex items-center gap-1.5"
+                      >
+                        <FileSearch size={12} className="text-[#1a6b8a]" /> {p.counts.reports}
+                      </span>
+                      <span
+                        title="Total follow-ups"
+                        className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1 inline-flex items-center gap-1.5"
+                      >
+                        <Calendar size={12} className="text-[#4f46e5]" /> {p.counts.followUps}
+                      </span>
+                      <span
+                        title="Total referrals"
+                        className="text-[10px] font-black bg-[#F8FAFC] border border-[#E2E8F0] rounded-full px-2.5 py-1 inline-flex items-center gap-1.5"
+                      >
+                        <Users2 size={12} className="text-[#ea580c]" /> {p.counts.referrals}
+                      </span>
+                      <span
+                        title="Total clinic visits (how many times the patient was seen)"
+                        className="text-[10px] font-black bg-[#E8F5F9] text-[#1a6b8a] border border-[#cfe9f1] rounded-full px-2.5 py-1 inline-flex items-center gap-1.5"
+                      >
+                        <CalendarClock size={12} className="text-[#1a6b8a]" />
+                        Total Visits: {p.visitCount}
+                      </span>
+                      <div className="ml-auto flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveViewTab('Prescription');
+                            setSelectedPatient(p);
+                          }}
+                          className="bg-white border border-[#E2E8F0] text-[#1a6b8a] py-1.5 px-3 rounded-xl text-[11px] font-black flex items-center gap-1.5 hover:border-[#1a6b8a] hover:bg-[#1a6b8a]/5"
+                        >
+                          <Eye size={14} /> View
+                        </button>
+                        <div className="relative">
                           <button
-                            key={opt}
                             type="button"
-                            onClick={() => handleCategoryPick(p, opt)}
-                            className="w-full text-left px-3.5 py-2.5 text-[12px] font-bold text-[#1E293B] hover:bg-[#F8FAFC]"
+                            onClick={() => setDownloadMenuFor(downloadMenuFor === p.id ? null : p.id)}
+                            className="bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white py-1.5 px-3 rounded-xl text-[11px] font-black flex items-center gap-1.5 hover:brightness-105"
                           >
-                            {opt}
+                            <Download size={14} /> Download History <ChevronDown size={13} />
                           </button>
-                        ))}
+                          {downloadMenuFor === p.id && (
+                            <div className="absolute right-0 mt-2 w-44 bg-white border border-[#E2E8F0] rounded-xl shadow-xl z-20 overflow-hidden">
+                              {['All', 'Prescription', 'Reports', 'Follow-ups', 'Billing', 'Referral'].map((opt) => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() => handleCategoryPick(p, opt)}
+                                  className="w-full text-left px-3.5 py-2.5 text-[12px] font-bold text-[#1E293B] hover:bg-[#F8FAFC]"
+                                >
+                                  {opt}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -734,13 +807,81 @@ const HistoryPage = () => {
                   .filter((r) => r.type === activeViewTab)
                   .map((r, i) => (
                   <div key={`${selectedPatient.id}-${i}`} className="border border-[#E2E8F0] rounded-2xl p-4 bg-[#F8FAFC]">
-                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-full border ${typeStyles[r.type] || typeStyles.Profile}`}>
                         {r.type}
                       </span>
                       <span className="text-[11px] font-bold text-[#64748B] inline-flex items-center gap-1">
                         <Calendar size={11} /> {r.date}
                       </span>
+                      </div>
+                      {r.type === 'Prescription' && r.source ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPrescription({ patient: selectedPatient, rx: r.source })}
+                          className="bg-white border border-[#E2E8F0] text-[#0f766e] py-1.5 px-3 rounded-xl text-[11px] font-black flex items-center gap-1.5 hover:border-[#0f766e] hover:bg-[#0f766e]/5"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                      ) : null}
+                      {r.type === 'Report' && r.source ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewReport({
+                              ...r.source,
+                              patientName: selectedPatient.name,
+                              patientId: selectedPatient.id,
+                            })
+                          }
+                          className="bg-white border border-[#E2E8F0] text-[#1a6b8a] py-1.5 px-3 rounded-xl text-[11px] font-black flex items-center gap-1.5 hover:border-[#1a6b8a] hover:bg-[#1a6b8a]/5"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                      ) : null}
+                      {r.type === 'Follow-up' && r.source ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewFollowUp({
+                              patient: selectedPatient,
+                              followUp: r.source,
+                            })
+                          }
+                          className="bg-white border border-[#E2E8F0] text-[#0f766e] py-1.5 px-3 rounded-xl text-[11px] font-black flex items-center gap-1.5 hover:border-[#0f766e] hover:bg-[#0f766e]/5"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                      ) : null}
+                      {r.type === 'Referral' && r.source ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewReferral({
+                              patient: selectedPatient,
+                              referral: r.source,
+                            })
+                          }
+                          className="bg-white border border-[#E2E8F0] text-[#9a3412] py-1.5 px-3 rounded-xl text-[11px] font-black flex items-center gap-1.5 hover:border-[#9a3412] hover:bg-[#9a3412]/5"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                      ) : null}
+                      {r.type === 'Billing' && r.source ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewBilling({
+                              patient: selectedPatient,
+                              bill: r.source,
+                            })
+                          }
+                          className="bg-white border border-[#E2E8F0] text-[#6d28d9] py-1.5 px-3 rounded-xl text-[11px] font-black flex items-center gap-1.5 hover:border-[#6d28d9] hover:bg-[#6d28d9]/5"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                      ) : null}
                     </div>
                     {r.link ? (
                       <a
@@ -764,6 +905,343 @@ const HistoryPage = () => {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      <ReportPreviewModal report={previewReport} onClose={() => setPreviewReport(null)} />
+      {previewFollowUp && (
+        <div className="fixed inset-0 z-[300] bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="relative w-full max-w-2xl max-h-[92vh] overflow-hidden rounded-[26px] shadow-2xl border border-[#E2E8F0] flex flex-col bg-white">
+            <div className="bg-gradient-to-r from-[#2ab5b5] to-[#1a6b8a] px-6 py-5 flex items-start justify-between gap-4 shrink-0">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-100">Follow-up</p>
+                <h3 className="text-white text-xl font-black leading-tight mt-1">{previewFollowUp.followUp?.id || 'Follow-up Details'}</h3>
+                <p className="text-cyan-100 text-xs font-bold mt-1.5">
+                  {previewFollowUp.patient?.name || '-'} · ID: {previewFollowUp.patient?.id || '-'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewFollowUp(null)}
+                className="h-9 w-9 rounded-xl bg-white/15 text-white hover:bg-white/25 flex items-center justify-center"
+                aria-label="Close follow-up preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Date</p>
+                  <p className="text-sm font-black text-[#1E293B]">{previewFollowUp.followUp?.date || previewFollowUp.followUp?.followUpDate || '-'}</p>
+                </div>
+                <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Status</p>
+                  <p className="text-sm font-black text-[#1E293B]">{previewFollowUp.followUp?.status || 'Pending'}</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Reason</p>
+                <p className="text-sm font-bold text-[#1E293B] leading-relaxed">{previewFollowUp.followUp?.reason || '-'}</p>
+              </div>
+
+              <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Notes</p>
+                <p className="text-sm font-medium text-[#334155] leading-relaxed">
+                  {previewFollowUp.followUp?.notes || previewFollowUp.followUp?.advice || previewFollowUp.followUp?.comment || 'No additional notes.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {previewReferral && (
+        <div className="fixed inset-0 z-[300] bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="relative w-full max-w-2xl max-h-[92vh] overflow-hidden rounded-[26px] shadow-2xl border border-[#E2E8F0] flex flex-col bg-white">
+            <div className="bg-gradient-to-r from-[#2ab5b5] to-[#1a6b8a] px-6 py-5 flex items-start justify-between gap-4 shrink-0">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-100">Referral</p>
+                <h3 className="text-white text-xl font-black leading-tight mt-1">{previewReferral.referral?.id || 'Referral Details'}</h3>
+                <p className="text-cyan-100 text-xs font-bold mt-1.5">
+                  {previewReferral.patient?.name || '-'} · ID: {previewReferral.patient?.id || '-'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewReferral(null)}
+                className="h-9 w-9 rounded-xl bg-white/15 text-white hover:bg-white/25 flex items-center justify-center"
+                aria-label="Close referral preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Date</p>
+                  <p className="text-sm font-black text-[#1E293B]">{previewReferral.referral?.date || '-'}</p>
+                </div>
+                <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Referred To</p>
+                  <p className="text-sm font-black text-[#1E293B]">
+                    {previewReferral.referral?.doctorName || previewReferral.referral?.toName || '-'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Reason</p>
+                <p className="text-sm font-bold text-[#1E293B] leading-relaxed">{previewReferral.referral?.reason || '-'}</p>
+              </div>
+
+              <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Notes</p>
+                <p className="text-sm font-medium text-[#334155] leading-relaxed">
+                  {previewReferral.referral?.notes || previewReferral.referral?.comment || 'No additional notes.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {previewBilling && (
+        <div className="fixed inset-0 z-[300] bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="relative w-full max-w-[800px] max-h-[92vh] overflow-hidden rounded-[24px] shadow-2xl border border-[#E2E8F0] flex flex-col bg-white">
+            <div className="p-4 px-6 flex items-center justify-between shrink-0 bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5] rounded-t-[24px] gap-4">
+              <div className="min-w-0">
+                <h3 className="text-white text-[18px] font-black tracking-tight truncate">
+                  Invoice Preview {previewBilling.bill?.id || previewBilling.bill?.title || 'Invoice'} • {previewBilling.patient?.name || '-'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewBilling(null)}
+                className="h-8 w-8 rounded-lg bg-white/20 text-white hover:bg-white/30 flex items-center justify-center shrink-0"
+                aria-label="Close billing preview"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto bg-[#f3f4f6] p-5 sm:p-6 space-y-4">
+              <div className="rounded-2xl bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] px-6 py-5 text-white">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-4xl font-black leading-none">Medoho</p>
+                    <p className="text-sm font-semibold mt-2">Medoho Health Clinic</p>
+                    <p className="text-xs text-cyan-100 mt-1">Ahmedabad, Gujarat</p>
+                    <p className="text-xs text-cyan-100 mt-1">{previewBilling.patient?.phone || '-'}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-3xl font-black uppercase">Invoice</p>
+                    <p className="text-lg font-black mt-1">{previewBilling.bill?.id || 'INV-0000'}</p>
+                    <p className="inline-flex mt-2 rounded-full bg-white/90 px-3 py-1 text-xs font-black text-emerald-700">
+                      {String(previewBilling.bill?.status || 'Pending').toUpperCase()}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <p className="text-cyan-100 uppercase tracking-wider font-black">Invoice Date</p>
+                    <p className="font-black mt-1">{previewBilling.bill?.date || '-'}</p>
+                  </div>
+                  <div>
+                    <p className="text-cyan-100 uppercase tracking-wider font-black">Attending Doctor</p>
+                    <p className="font-black mt-1">{previewBilling.patient?.doctorName || 'Dr. Assigned'}</p>
+                  </div>
+                  <div>
+                    <p className="text-cyan-100 uppercase tracking-wider font-black">Department</p>
+                    <p className="font-black mt-1">{previewBilling.patient?.department || '-'}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4">
+                  <p className="text-[11px] font-black uppercase tracking-widest text-[#64748B] mb-3">Patient Information</p>
+                  <div className="space-y-2 text-sm">
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Name</span><span className="font-black text-[#0F172A]">{previewBilling.patient?.name || '-'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Patient ID</span><span className="font-black text-[#0F172A]">{previewBilling.patient?.id || '-'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Age</span><span className="font-black text-[#0F172A]">{previewBilling.patient?.age || '-'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Gender</span><span className="font-black text-[#0F172A]">{previewBilling.patient?.gender || '-'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Phone</span><span className="font-black text-[#0F172A]">{previewBilling.patient?.phone || '-'}</span></p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4">
+                  <p className="text-[11px] font-black uppercase tracking-widest text-[#64748B] mb-3">Billing Summary</p>
+                  <div className="space-y-2 text-sm">
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Invoice No.</span><span className="font-black text-[#0F172A]">{previewBilling.bill?.id || '-'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Issue Date</span><span className="font-black text-[#0F172A]">{previewBilling.bill?.date || '-'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Status</span><span className="font-black text-emerald-700">{previewBilling.bill?.status || 'Pending'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Payment via</span><span className="font-black text-[#0F172A]">{previewBilling.bill?.paymentMode || previewBilling.bill?.mode || 'Cash'}</span></p>
+                    <p className="pt-2 mt-2 border-t border-[#E2E8F0] flex justify-between gap-4 text-base"><span className="font-black text-[#0F172A]">Total</span><span className="font-black text-[#0B5F7A]">₹{Number(previewBilling.bill?.total || 0).toLocaleString('en-IN')}</span></p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#CBD5E1] bg-white overflow-hidden">
+                <div className="bg-[#1a6b8a] text-white px-4 py-2.5 grid grid-cols-12 text-[11px] font-black uppercase tracking-widest">
+                  <p className="col-span-1">#</p>
+                  <p className="col-span-7">Fee Type</p>
+                  <p className="col-span-4 text-right">Amount</p>
+                </div>
+                {(asArray(previewBilling.bill?.items).length ? asArray(previewBilling.bill?.items) : [{ desc: previewBilling.bill?.title || 'Consultation Fee', price: previewBilling.bill?.total || 0 }]).map((item, idx) => (
+                  <div key={`bill-line-${idx}`} className="px-4 py-3 grid grid-cols-12 text-sm border-t border-[#E2E8F0]">
+                    <p className="col-span-1 font-bold text-[#0F172A]">{idx + 1}</p>
+                    <p className="col-span-7 font-bold text-[#0F172A]">{item?.desc || item?.name || 'Service Charge'}</p>
+                    <p className="col-span-4 font-black text-[#0F172A] text-right">₹{Number(item?.price || 0).toLocaleString('en-IN')}</p>
+                  </div>
+                ))}
+                <div className="px-4 py-3 bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white flex justify-between items-center">
+                  <p className="font-black">Total Amount</p>
+                  <p className="font-black text-lg">₹{Number(previewBilling.bill?.total || 0).toLocaleString('en-IN')}</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Payment Mode</p>
+                  <p className="text-xl font-black text-emerald-800 mt-1">{previewBilling.bill?.paymentMode || previewBilling.bill?.mode || 'Cash'}</p>
+                  <p className="text-xs font-semibold text-emerald-700 mt-1">Payment received details</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Amount Paid</p>
+                  <p className="text-3xl font-black text-emerald-700 mt-1">₹{Number(previewBilling.bill?.total || 0).toLocaleString('en-IN')}</p>
+                </div>
+              </div>
+
+              <div className="sticky bottom-0 -mx-5 sm:-mx-6 bg-white/95 backdrop-blur border-t border-[#E2E8F0] px-5 sm:px-6 py-3 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPreviewBilling(null)}
+                  className="px-6 py-2.5 rounded-xl border border-[#CBD5E1] text-[#334155] font-black text-sm hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white font-black text-sm inline-flex items-center gap-2 hover:opacity-95"
+                >
+                  <Download size={16} /> Download PDF
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewPrescription && (
+        <div className="fixed inset-0 z-[300] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white w-full max-w-2xl max-h-[92vh] rounded-2xl shadow-2xl shadow-slate-900/10 flex flex-col overflow-hidden border border-slate-200/80 animate-in zoom-in-95 duration-200">
+            <div className="bg-gradient-to-br from-[#0d9488] to-[#0f766e] p-5 sm:p-6 text-white relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setPreviewPrescription(null)}
+                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 flex items-center justify-center hover:bg-white/25 transition-colors"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+              <div className="flex items-start gap-4 pr-10">
+                <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                  <FileText size={22} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-100 mb-1">
+                    {previewPrescription.rx.id || 'RX'}
+                  </p>
+                  <h3 className="text-xl font-black tracking-tight">{previewPrescription.patient.name}</h3>
+                  <p className="text-xs font-bold text-emerald-100 mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                    <span>{previewPrescription.rx.date || '-'}</span>
+                    <span>ID: {previewPrescription.patient.id}</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 min-h-0">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#64748B]">
+                <Stethoscope size={16} className="text-[#0f766e]" />
+                <span>{previewPrescription.rx.doctorName || 'Dr. Practitioner'}</span>
+              </div>
+
+              <div>
+                <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-2">Diagnosis</p>
+                <p className="text-sm font-bold text-[#1E293B] leading-relaxed">{previewPrescription.rx.diagnosis || '—'}</p>
+              </div>
+
+              <div>
+                <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-3 flex items-center gap-2">
+                  <Pill size={14} /> Medicines
+                </p>
+                <div className="space-y-3">
+                  {asArray(previewPrescription.rx.medicines).length === 0 ? (
+                    <p className="text-sm text-slate-400 italic">No medicines listed.</p>
+                  ) : (
+                    asArray(previewPrescription.rx.medicines).map((m, idx) => (
+                      <div
+                        key={`hist-rx-med-${idx}`}
+                        className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-left"
+                      >
+                        <p className="font-black text-[#1E293B] text-sm mb-2">
+                          {idx + 1}. {m?.name || '—'}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-bold text-[#64748B]">
+                          <p>
+                            <span className="text-[#94A3B8] font-black uppercase text-[9px] tracking-wider block mb-0.5">
+                              Dose
+                            </span>
+                            {m?.dosage || m?.dose || '—'}
+                          </p>
+                          <p>
+                            <span className="text-[#94A3B8] font-black uppercase text-[9px] tracking-wider block mb-0.5">
+                              Duration
+                            </span>
+                            {m?.duration || '—'}
+                          </p>
+                          <p>
+                            <span className="text-[#94A3B8] font-black uppercase text-[9px] tracking-wider block mb-0.5">
+                              Frequency
+                            </span>
+                            {m?.frequency || '—'}
+                          </p>
+                          <p>
+                            <span className="text-[#94A3B8] font-black uppercase text-[9px] tracking-wider block mb-0.5">
+                              Instruction
+                            </span>
+                            {m?.instructions || m?.instruction || '—'}
+                          </p>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-amber-700 mb-1">Doctor Notes / Advice</p>
+                <p className="text-sm font-medium text-slate-700">{previewPrescription.rx.notes || 'No additional notes.'}</p>
+              </div>
+            </div>
+            <div className="p-4 sm:p-5 border-t border-slate-200 bg-white/90 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={downloadPreviewPrescription}
+                className="flex-1 py-3.5 rounded-2xl bg-[#0f766e] text-white font-black text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 hover:brightness-105 transition-all"
+              >
+                <Download size={16} /> Download
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewPrescription(null)}
+                className="flex-1 py-3.5 rounded-2xl border-2 border-slate-200 text-[#1E293B] font-black text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-all"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

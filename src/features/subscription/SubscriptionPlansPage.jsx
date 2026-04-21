@@ -8,6 +8,7 @@ const SubscriptionPlansPage = () => {
     const plans = [
         {
             name: "SOLO",
+            icon: <User className="w-5 h-5 text-brand-start" />,
             price: "499",
             originalPrice: "999",
             discount: "50% off",
@@ -24,17 +25,20 @@ const SubscriptionPlansPage = () => {
                     "Digital Prescriptions",
                     "Appointment Scheduling",
                     "Basic Patient Database",
-                    "Video Consultancy"
+                    "Video Consultancy",
+                    "Tracking Leads"
                 ],
                 excluded: [
                     "Team Management",
                     "Report Management",
-                    "Tracking Leads"
+                    "Get hospital website",
+
                 ]
             }
         },
         {
             name: "CLINIC",
+            icon: <Home className="w-5 h-5 text-brand-start" />,
             price: "999",
             originalPrice: "1,999",
             discount: "50% off",
@@ -57,7 +61,8 @@ const SubscriptionPlansPage = () => {
                     "Patient Management",
                     "Video Consultations (Basic)",
                     "Appointment Analytics",
-                    "Multi-branch Support"
+                    "Multi-branch Support",
+                    "Get hospital website"
                 ],
                 excluded: [
                     "Lead Tracking System"
@@ -66,6 +71,7 @@ const SubscriptionPlansPage = () => {
         },
         {
             name: "HOSPITAL",
+            icon: <Building2 className="w-5 h-5 text-brand-start" />,
             price: "2,499",
             originalPrice: "4,999",
             discount: "50% off",
@@ -86,7 +92,8 @@ const SubscriptionPlansPage = () => {
                     "Report Management",
                     "Lead Tracking System",
                     "Referral Tracking System",
-                    "Advanced Analytics"
+                    "Advanced Analytics",
+                    "Get hospital website"
                 ],
                 excluded: [
                     "Dedicated Support"
@@ -95,6 +102,7 @@ const SubscriptionPlansPage = () => {
         },
         {
             name: "ENTERPRISE",
+            icon: <Crown className="w-5 h-5 text-brand-start" />,
             price: "4,999",
             originalPrice: "9,999",
             discount: "50% off",
@@ -119,7 +127,8 @@ const SubscriptionPlansPage = () => {
                     "Walk-in Tracking System",
                     "Multi-Branch Control",
                     "Dedicated Support",
-                    "Priority Support"
+                    "Priority Support",
+                    "Get hospital website"
                 ],
                 excluded: []
             }
@@ -127,29 +136,29 @@ const SubscriptionPlansPage = () => {
     ];
 
     return (
-        <div className="min-h-screen bg-[#F8FAFC] py-20 px-4">
+        <div className="min-h-screen bg-[#F8FAFC] py-10 sm:py-14 lg:py-16 px-3 sm:px-4 lg:px-6">
 
             {/* Page Header */}
-            <div className="max-w-7xl mx-auto mb-16 relative">
+            <div className="max-w-7xl mx-auto mb-8 sm:mb-10 lg:mb-12 relative">
                 <button
                     onClick={() => navigate('/welcome')}
-                    className="lg:absolute left-0 top-1/2 lg:-translate-y-1/2 flex items-center gap-2 text-slate-500 hover:text-brand-start font-bold transition-all group mb-8 lg:mb-0"
+                    className="lg:absolute left-0 top-1/2 lg:-translate-y-1/2 flex items-center gap-2 text-slate-500 hover:text-brand-start font-bold transition-all group mb-5 sm:mb-6 lg:mb-0"
                 >
                     <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
                     Back
                 </button>
                 <div className="text-center">
-                    <h1 className="text-4xl md:text-5xl font-black mb-4 tracking-tighter text-brand-gradient">
+                    <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black mb-3 sm:mb-4 tracking-tighter text-brand-gradient">
                         Choose Your Plan
                     </h1>
-                    <p className="text-[#64748B] font-medium max-w-2xl mx-auto px-4">
+                    <p className="text-sm sm:text-base text-[#64748B] font-medium max-w-2xl mx-auto px-2 sm:px-4">
                         Start building your medical digital ecosystem today
                     </p>
                 </div>
             </div>
 
             {/* Grid of Plans */}
-            <div className="max-w-[1400px] mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 items-stretch">
+            <div className="max-w-[1400px] mx-auto grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6 items-stretch">
                 {plans.map((plan) => (
                     <div
                         key={plan.name}
@@ -157,30 +166,30 @@ const SubscriptionPlansPage = () => {
                     >
                         {/* Banner Labels */}
                         {plan.popular && (
-                            <div className="absolute top-0 left-1/2 -translate-x-1/2 bg-[#2D3F9E] text-white text-[10px] font-black px-8 py-1.5 rounded-b-xl uppercase tracking-widest">
+                            <div className="absolute top-0 inset-x-0 bg-[#2D3F9E] text-white text-[10px] sm:text-xs font-black py-2 text-center rounded-t-3xl uppercase tracking-widest">
                                 {plan.popularLabel}
                             </div>
                         )}
                         {plan.optimal && (
-                            <div className="absolute top-0 left-1/2 -translate-x-1/2 bg-[#C8324A] text-white text-[10px] font-black px-8 py-1.5 rounded-b-xl uppercase tracking-widest">
+                            <div className="absolute top-0 inset-x-0 bg-[#C8324A] text-white text-[10px] sm:text-xs font-black py-2 text-center rounded-t-3xl uppercase tracking-widest">
                                 {plan.optimalLabel}
                             </div>
                         )}
 
-                        <div className="p-8 pt-12 flex flex-col flex-grow">
+                        <div className="p-5 sm:p-6 lg:p-7 pt-8 sm:pt-9 lg:pt-10 flex flex-col flex-grow">
                             {/* Header: Icon + Name */}
-                            <div className="mb-6">
+                            <div className="mb-4 sm:mb-5">
                                 <div className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center mb-4 border border-slate-100 shadow-sm">
                                     {plan.icon}
                                 </div>
-                                <h3 className="text-2xl font-black text-[#1E293B] tracking-tighter">{plan.name}</h3>
+                                <h3 className="text-xl sm:text-2xl font-black text-[#1E293B] tracking-tighter">{plan.name}</h3>
                                 <p className="text-[#64748B] text-xs font-bold leading-relaxed mt-1 h-8">{plan.description}</p>
                             </div>
 
                             {/* Pricing Section */}
-                            <div className="mb-8">
+                            <div className="mb-6 sm:mb-8">
                                 <div className="flex items-baseline gap-1">
-                                    <span className="text-4xl font-black text-[#1E293B] tracking-tighter">₹{plan.price}</span>
+                                    <span className="text-3xl sm:text-4xl font-black text-[#1E293B] tracking-tighter">₹{plan.price}</span>
                                     <span className="text-[#64748B] font-bold text-sm">/- per month</span>
                                 </div>
                                 <div className="flex items-center gap-2 mt-2">
@@ -194,15 +203,16 @@ const SubscriptionPlansPage = () => {
                             {/* Action Button */}
                             <button
                                 onClick={() => {
-                                    navigate('/dashboard/superadmindashboard', { state: { plan } });
+                                    const { icon, ...planWithoutIcon } = plan;
+                                    navigate('/dashboard/superadmindashboard', { state: { plan: planWithoutIcon } });
                                 }}
-                                className={`w-full py-4 rounded-xl font-black cursor-pointer text-sm tracking-wide shadow-lg transition-all active:scale-95 mb-10 ${plan.optimal ? 'bg-[#C8324A] hover:bg-[#B02A3E]' : 'btn-brand shadow-brand-start/20'} text-white`}
+                                className={`w-full py-3.5 sm:py-4 rounded-xl font-black cursor-pointer text-sm tracking-wide shadow-lg transition-all active:scale-95 mb-7 sm:mb-10 ${plan.optimal ? 'bg-[#C8324A] hover:bg-[#B02A3E]' : 'btn-brand shadow-brand-start/20'} text-white`}
                             >
                                 {plan.buttonText}
                             </button>
 
                             {/* Divider */}
-                            <div className="border-t border-slate-100 mb-8"></div>
+                            <div className="border-t border-slate-100 mb-6 sm:mb-8"></div>
 
                             {/* Modules Header */}
                             <div className="text-[10px] font-black tracking-widest text-[#94A3B8] mb-6 uppercase">
@@ -210,7 +220,7 @@ const SubscriptionPlansPage = () => {
                             </div>
 
                             {/* Feature List */}
-                            <ul className="space-y-3.5 mb-8 flex-grow">
+                            <ul className="space-y-3 mb-6 sm:mb-8 flex-grow">
                                 {plan.modules.included.map((module, idx) => (
                                     <li key={idx} className="flex items-start gap-3">
                                         <Check className={`w-4 h-4 flex-shrink-0 mt-0.5 ${plan.optimal ? 'text-[#C8324A]' : 'text-brand-start'}`} />
@@ -232,7 +242,7 @@ const SubscriptionPlansPage = () => {
             {/* Page Footer */}
             <div className="max-w-7xl mx-auto mt-16 pt-8 border-t border-slate-200">
                 <div className="flex flex-col md:flex-row items-center justify-center gap-4 text-xs font-bold text-[#64748B]">
-                    <span className="flex items-center gap-1.5"><X className="w-3 h-3 text-[#C8324A]" /> Start free — no credit card required.</span>
+                    <span className="flex items-center gap-1.5 text-center md:text-left"><X className="w-3 h-3 text-[#C8324A]" /> Start free — no credit card required.</span>
                     <span className="hidden md:block text-slate-300">|</span>
                     <span className="text-[#1E293B]">14-day free trial on all plans</span>
                     <span className="hidden md:block text-slate-300">|</span>

@@ -38,8 +38,21 @@ const StaffDocumentsPage = () => {
                         <h2 className="text-2xl font-black text-[#1E293B] mb-1 tracking-tight">KYC & Documents</h2>
                         <p className="text-[#64748B] text-sm font-medium">Manage uploaded documents for {staff.name} ({staff.role})</p>
                     </div>
-                    {staff.verificationStatus !== 'Verified' && (
-                        <button onClick={handleVerify} className="btn-brand py-2.5 px-6 rounded-xl text-sm font-black text-white flex items-center gap-2 shadow-lg shadow-brand-start/20 hover:scale-105 transition-all">
+                    {staff.verificationStatus === 'Verified' ? (
+                        <button
+                            type="button"
+                            title="Verified: all required documents are approved"
+                            className="py-2.5 px-6 rounded-xl text-sm font-black text-emerald-700 bg-emerald-50 border border-emerald-200 flex items-center gap-2 shadow-sm cursor-default"
+                        >
+                            <CheckCircle2 size={16} /> Verified Documents
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={handleVerify}
+                            title="Click to verify all uploaded documents"
+                            className="btn-brand py-2.5 px-6 rounded-xl text-sm font-black text-white flex items-center gap-2 shadow-lg shadow-brand-start/20 hover:scale-105 transition-all"
+                        >
                             <ShieldCheck size={16} /> Mark as Verified
                         </button>
                     )}
@@ -76,7 +89,10 @@ const DocumentCard = ({ title, status }) => (
             )}
         </div>
         {status === 'Uploaded' ? (
-            <div className="mt-6 text-brand-start text-xs font-bold opacity-0 group-hover:opacity-100 transition-opacity">View Document &rarr;</div>
+            <div className="mt-6 text-brand-start text-xs font-bold flex items-center justify-between">
+                <span className="opacity-0 group-hover:opacity-100 transition-opacity">View Document &rarr;</span>
+                <span className="text-emerald-600 opacity-0 group-hover:opacity-100 transition-opacity">Verified</span>
+            </div>
         ) : (
             <div className="mt-6 text-[#64748B] text-xs font-bold group-hover:text-brand-start transition-colors">Click to Upload</div>
         )}

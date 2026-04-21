@@ -7,6 +7,7 @@ import {
 import ExcelJS from 'exceljs';
 
 import { getPrescriptionList } from '../mockPrescriptionStore';
+import { isDateInExportRange, exportRangeLabel } from '../../../utils/exportDateRange';
 
 function prescriptionMatchesQuery(rx, raw) {
     const q = raw.trim().toLowerCase();
@@ -68,26 +69,6 @@ function downloadPrescriptionFile(rx) {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-}
-
-function parseDateSafe(rawDate) {
-    if (!rawDate) return null;
-    const d = new Date(rawDate);
-    if (!Number.isNaN(d.getTime())) return d;
-    const normalized = String(rawDate).replace(/-/g, '/');
-    const fallback = new Date(normalized);
-    return Number.isNaN(fallback.getTime()) ? null : fallback;
-}
-
-function isWithinPeriod(dateObj, period) {
-    if (!dateObj) return false;
-    if (period === 'All Time') return true;
-    const now = new Date();
-    const diffDays = (now.getTime() - dateObj.getTime()) / (1000 * 60 * 60 * 24);
-    if (period === 'Weekly') return diffDays <= 7;
-    if (period === 'Monthly') return diffDays <= 30;
-    if (period === 'Yearly') return diffDays <= 365;
-    return true;
 }
 
 const PrescriptionPreviewModal = ({ rx, onClose }) => {
@@ -231,7 +212,9 @@ const PrescriptionListPage = () => {
     const [prescriptions, setPrescriptions] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [previewRx, setPreviewRx] = useState(null);
-    const [downloadPeriod, setDownloadPeriod] = useState('All Time');
+    const [downloadPeriod, setDownloadPeriod] = useState('1m');
+    const [downloadFrom, setDownloadFrom] = useState('');
+    const [downloadTo, setDownloadTo] = useState('');
     const [showDownloadModal, setShowDownloadModal] = useState(false);
 
     useEffect(() => {
@@ -272,7 +255,13 @@ const PrescriptionListPage = () => {
         ];
 
         const rows = filteredPrescriptions
-            .filter((rx) => isWithinPeriod(parseDateSafe(rx.date), downloadPeriod))
+            .filter((rx) => {
+                const preset =
+                    downloadPeriod === 'custom'
+                        ? { value: 'custom', from: downloadFrom, to: downloadTo }
+                        : downloadPeriod;
+                return isDateInExportRange(rx.date, preset);
+            })
             .map((rx) => {
                 const medicines = (rx.medicines || [])
                     .map((m, i) =>
@@ -309,7 +298,11 @@ const PrescriptionListPage = () => {
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `Medoho_Prescriptions_${downloadPeriod.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.xlsx`;
+        const presetLabel =
+            downloadPeriod === 'custom'
+                ? `Custom_${downloadFrom}_to_${downloadTo}`
+                : exportRangeLabel(downloadPeriod);
+        a.download = `Medoho_Prescriptions_${presetLabel}_${new Date().toISOString().split('T')[0]}.xlsx`;
         a.click();
         window.URL.revokeObjectURL(url);
         setShowDownloadModal(false);
@@ -354,9 +347,9 @@ const PrescriptionListPage = () => {
                         <button
                             type="button"
                             onClick={() => setShowDownloadModal(true)}
-                            className="w-full xl:w-auto bg-white border border-slate-200 text-teal-700 rounded-xl py-2.5 px-4 font-black text-[11px] uppercase tracking-widest hover:bg-teal-50 hover:border-teal-300 transition-colors flex items-center justify-center gap-2"
+                            className="w-full xl:w-auto bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
                         >
-                            <Download size={14} /> Export Excel
+                            <Download size={14} /> Download Excel
                         </button>
                     </div>
                 </div>
@@ -384,11 +377,11 @@ const PrescriptionListPage = () => {
                                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 md:gap-4 lg:gap-5 p-3.5 sm:p-4 md:p-5 w-full min-w-0 items-center">
                                         {/* Patient + Rx */}
                                         <div className="lg:col-span-3 flex gap-3 min-w-0">
-                                            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-teal-500/15 to-teal-600/5 text-teal-700 flex items-center justify-center shrink-0 ring-1 ring-teal-500/10">
+                                            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-brand-start/20 to-brand-end/10 text-brand-start flex items-center justify-center shrink-0 ring-1 ring-brand-start/20">
                                                 <Pill size={20} strokeWidth={2.25} />
                                             </div>
                                             <div className="min-w-0">
-                                                <p className="text-[10px] font-black text-teal-600 uppercase tracking-wider">
+                                                <p className="text-[10px] font-black text-brand-start uppercase tracking-wider">
                                                     {rx.id}
                                                 </p>
                                                 <h3 className="text-base sm:text-lg font-black text-slate-900 truncate leading-tight">
@@ -418,7 +411,7 @@ const PrescriptionListPage = () => {
                                                 Date
                                             </p>
                                             <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-700">
-                                                <Calendar size={14} className="text-teal-600 shrink-0" />
+                                                <Calendar size={14} className="text-brand-start shrink-0" />
                                                 {rx.date}
                                             </span>
                                         </div>
@@ -429,7 +422,7 @@ const PrescriptionListPage = () => {
                                                 Doctor
                                             </p>
                                             <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-700 truncate max-w-full">
-                                                <User size={14} className="text-teal-600 shrink-0" />
+                                                <User size={14} className="text-brand-start shrink-0" />
                                                 <span className="truncate">{rx.doctorName || '—'}</span>
                                             </span>
                                         </div>
@@ -439,14 +432,14 @@ const PrescriptionListPage = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => setPreviewRx(rx)}
-                                                className="flex-1 lg:flex-none py-2.5 px-3 rounded-lg text-[10px] font-black uppercase tracking-wider text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200/80 flex items-center justify-center gap-1.5 transition-colors"
+                                                className="flex-1 lg:flex-none lg:w-[132px] py-2 px-3 rounded-lg text-[9px] font-bold uppercase tracking-wide text-white bg-brand-gradient shadow-sm shadow-brand-start/20 flex items-center justify-center gap-1.5 hover:scale-[1.02] transition-all"
                                             >
                                                 <Eye size={14} /> Preview
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => downloadPrescriptionFile(rx)}
-                                                className="flex-1 lg:flex-none py-2.5 px-2.5 sm:px-3 rounded-lg text-[10px] font-black uppercase tracking-wider text-white bg-teal-600 hover:bg-teal-700 shadow-sm flex items-center justify-center gap-1.5 transition-colors"
+                                                className="flex-1 lg:flex-none lg:w-[132px] py-2 px-3 rounded-lg text-[9px] font-bold uppercase tracking-wide text-white bg-brand-gradient shadow-sm shadow-brand-start/20 flex items-center justify-center gap-1.5 hover:scale-[1.02] transition-all"
                                             >
                                                 <Download size={14} className="shrink-0" />
                                                 Download
@@ -464,7 +457,7 @@ const PrescriptionListPage = () => {
             {showDownloadModal && (
                 <div className="fixed inset-0 z-[220] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
                     <div className="bg-white w-full max-w-[420px] rounded-[28px] shadow-2xl overflow-hidden">
-                        <div className="bg-gradient-to-r from-[#0d9488] to-[#0f766e] text-white p-5 flex items-center justify-between">
+                        <div className="bg-brand-gradient text-white p-5 flex items-center justify-between">
                             <div>
                                 <p className="text-sm font-black">Export Prescriptions</p>
                                 <p className="text-[10px] uppercase tracking-widest text-emerald-100">Select period</p>
@@ -479,15 +472,33 @@ const PrescriptionListPage = () => {
                                 onChange={(e) => setDownloadPeriod(e.target.value)}
                                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-teal-500"
                             >
-                                <option value="All Time">All Time</option>
-                                <option value="Weekly">Weekly (7 days)</option>
-                                <option value="Monthly">Monthly (30 days)</option>
-                                <option value="Yearly">Yearly (365 days)</option>
+                                <option value="all">All Time</option>
+                                <option value="1w">Weekly (7 days)</option>
+                                <option value="1m">Monthly (30 days)</option>
+                                <option value="1y">Yearly (365 days)</option>
+                                <option value="custom">Custom Date Range</option>
                             </select>
+                            {downloadPeriod === 'custom' && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <input
+                                        type="date"
+                                        value={downloadFrom}
+                                        onChange={(e) => setDownloadFrom(e.target.value)}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-teal-500"
+                                    />
+                                    <input
+                                        type="date"
+                                        value={downloadTo}
+                                        onChange={(e) => setDownloadTo(e.target.value)}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-teal-500"
+                                    />
+                                </div>
+                            )}
                             <button
                                 type="button"
                                 onClick={exportToExcel}
-                                className="w-full py-3.5 rounded-xl bg-teal-600 text-white font-black text-[11px] uppercase tracking-widest hover:bg-teal-700 transition-colors flex items-center justify-center gap-2"
+                                disabled={downloadPeriod === 'custom' && (!downloadFrom || !downloadTo || downloadFrom > downloadTo)}
+                                className="w-full bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                             >
                                 <Download size={14} /> Download Excel
                             </button>

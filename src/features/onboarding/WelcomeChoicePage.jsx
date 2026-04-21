@@ -10,7 +10,8 @@ const WelcomeChoicePage = () => {
     "Set your own consultation price",
     "Earn 70% per consultation",
     "Access today's appointments",
-    "View earnings dashboard"
+    "View earnings dashboard",
+    "Create prescriptions & create patients community"
   ];
 
   const paidFeatures = [
@@ -19,12 +20,13 @@ const WelcomeChoicePage = () => {
     "Appointment scheduling & calendar",
     "Prescription & billing system",
     "Multi-user access with roles",
-    "Advanced analytics & referrals"
+    "Advanced analytics & referrals",
+    "Get hospital website"
   ];
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] py-12 px-4 flex flex-col items-center">
-      
+
       {/* Success Badge */}
       <div className="mb-8 animate-fade-in flex items-center gap-2 bg-emerald-50 text-emerald-600 px-4 py-1.5 rounded-full border border-emerald-100 text-xs font-bold">
         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -43,7 +45,7 @@ const WelcomeChoicePage = () => {
 
       {/* Choices Grid */}
       <div className="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
-        
+
         {/* FREE CARD */}
         <div className="bg-white rounded-[32px] p-8 md:p-10 shadow-xl border-2 border-emerald-50 flex flex-col group hover:border-emerald-200 transition-all duration-300">
           <div className="flex justify-between items-start mb-8">
@@ -69,14 +71,14 @@ const WelcomeChoicePage = () => {
             ))}
           </ul>
 
-          <button 
+          <button
             onClick={() => navigate('/account-type')}
             className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-4 rounded-2xl font-bold text-lg shadow-xl shadow-emerald-600/20 transition-all flex items-center justify-center gap-2 group-hover:scale-[1.01]"
           >
             Start Video Consultation
             <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
           </button>
-          
+
           <p className="text-center text-[11px] text-slate-400 mt-6 font-medium">
             You can upgrade to unlock clinic features anytime
           </p>
@@ -107,14 +109,14 @@ const WelcomeChoicePage = () => {
             ))}
           </ul>
 
-          <button 
+          <button
             onClick={() => navigate('/subscription')}
             className="w-full btn-brand py-4 rounded-2xl font-bold text-lg shadow-xl shadow-brand-start/20 transition-all flex items-center justify-center gap-2 group-hover:scale-[1.01]"
           >
             View Plans & Subscribe
             <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
           </button>
-          
+
           <p className="text-center text-[11px] text-slate-400 mt-6 font-medium">
             Instant activation - Become Super Admin immediately
           </p>

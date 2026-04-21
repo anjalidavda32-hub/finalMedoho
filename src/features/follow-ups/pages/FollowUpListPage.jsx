@@ -2,10 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
     Search, Calendar, Clock, User,
     CheckCircle2, XCircle,
-    AlertCircle, X, Info, FileSpreadsheet, ChevronDown
+    AlertCircle, X, Info, FileSpreadsheet, ChevronDown, Phone, Mail
 } from 'lucide-react';
 import ExcelJS from 'exceljs';
 import { getFollowUpList, updateFollowUp } from '../mockFollowUpStore';
+import { getPatientList } from '../../patients/mockPatientStore';
 
 const getTodayDate = () => {
     const now = new Date();
@@ -119,7 +120,8 @@ const EXCEL_EXPORT_CHOICES = [
     { id: 'all', label: 'All dates' },
     { id: 'week', label: 'This week' },
     { id: 'month', label: 'This month' },
-    { id: 'year', label: 'This year' }
+    { id: 'year', label: 'This year' },
+    { id: 'custom', label: 'Custom date range' }
 ];
 
 const FollowUpListPage = () => {
@@ -140,6 +142,9 @@ const FollowUpListPage = () => {
     const [rescheduleReason, setRescheduleReason] = useState('Patient requested another slot');
     const [rescheduleOtherReason, setRescheduleOtherReason] = useState('');
     const [reasonViewTarget, setReasonViewTarget] = useState(null);
+    const [contactTarget, setContactTarget] = useState(null);
+    const [customExportFrom, setCustomExportFrom] = useState('');
+    const [customExportTo, setCustomExportTo] = useState('');
 
     useEffect(() => {
         const load = () => setFollowUps(getFollowUpList());
@@ -180,6 +185,16 @@ const FollowUpListPage = () => {
     }, [excelMenuOpen]);
 
     const refreshFollowUps = () => setFollowUps(getFollowUpList());
+
+    const openContactModal = (fu) => {
+        const patient = getPatientList().find((p) => p.id === fu.patientId);
+        setContactTarget({
+            ...fu,
+            phone: patient?.phone || '',
+            email: patient?.email || '',
+            address: patient?.address || ''
+        });
+    };
 
     const applyComplete = (fu) => {
         updateFollowUp(fu.id, { status: 'Completed' });
@@ -235,17 +250,21 @@ const FollowUpListPage = () => {
         return matchesSearch && matchesStatus && matchesDate;
     });
 
-    const exportToExcel = async (period) => {
+    const exportToExcel = async (period, customRange = null) => {
         const exportRows = followUps.filter((fu) => {
             const matchesSearch =
                 fu.patientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 fu.id.toLowerCase().includes(searchTerm.toLowerCase());
             const matchesStatus = statusFilter === 'All' || fu.status === statusFilter;
-            const matchesExcelRange = followUpMatchesPeriod(
-                fu.followUpDate,
-                selectedDate,
-                period
-            );
+            const matchesExcelRange =
+                period === 'custom'
+                    ? Boolean(
+                          customRange?.from &&
+                              customRange?.to &&
+                              fu.followUpDate >= customRange.from &&
+                              fu.followUpDate <= customRange.to
+                      )
+                    : followUpMatchesPeriod(fu.followUpDate, selectedDate, period);
             return matchesSearch && matchesStatus && matchesExcelRange;
         });
 
@@ -297,10 +316,13 @@ const FollowUpListPage = () => {
         const url = window.URL.createObjectURL(blob);
         const anchor = document.createElement('a');
         anchor.href = url;
-        const periodSlug = period;
+        const periodSlug = period === 'custom' ? 'custom' : period;
         let rangePart = selectedDate || getTodayDate();
         if (period === 'month') rangePart = rangePart.slice(0, 7);
         if (period === 'year') rangePart = rangePart.slice(0, 4);
+        if (period === 'custom' && customRange?.from && customRange?.to) {
+            rangePart = `${customRange.from}_to_${customRange.to}`;
+        }
         anchor.download = `Follow-ups_${periodSlug}_${rangePart}.xlsx`;
         anchor.click();
         window.URL.revokeObjectURL(url);
@@ -411,7 +433,7 @@ const FollowUpListPage = () => {
                                     onClick={() => setExcelMenuOpen((o) => !o)}
                                     aria-expanded={excelMenuOpen}
                                     aria-haspopup="menu"
-                                    className="w-full lg:w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-[11px] font-black uppercase tracking-widest border border-[#E2E8F0] bg-white text-[#0f766e] hover:border-brand-start/40 hover:bg-[#f0fdfa] transition-all min-h-[40px] touch-manipulation whitespace-nowrap"
+                                    className="w-full lg:w-full bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide inline-flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm min-h-[40px] touch-manipulation whitespace-nowrap"
                                 >
                                     <FileSpreadsheet size={16} className="shrink-0" />
                                     <span className="truncate">Download Excel</span>
@@ -431,6 +453,7 @@ const FollowUpListPage = () => {
                                                 type="button"
                                                 role="menuitem"
                                                 onClick={async () => {
+                                                    if (id === 'custom') return;
                                                     setExcelMenuOpen(false);
                                                     await exportToExcel(id);
                                                 }}
@@ -439,6 +462,31 @@ const FollowUpListPage = () => {
                                                 {label}
                                             </button>
                                         ))}
+                                        <div className="px-3 py-3 border-t border-slate-100 space-y-2">
+                                            <input
+                                                type="date"
+                                                value={customExportFrom}
+                                                onChange={(e) => setCustomExportFrom(e.target.value)}
+                                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold text-[#475569] outline-none focus:border-brand-start"
+                                            />
+                                            <input
+                                                type="date"
+                                                value={customExportTo}
+                                                onChange={(e) => setCustomExportTo(e.target.value)}
+                                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold text-[#475569] outline-none focus:border-brand-start"
+                                            />
+                                            <button
+                                                type="button"
+                                                disabled={!customExportFrom || !customExportTo || customExportFrom > customExportTo}
+                                                onClick={async () => {
+                                                    setExcelMenuOpen(false);
+                                                    await exportToExcel('custom', { from: customExportFrom, to: customExportTo });
+                                                }}
+                                                className="w-full bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3 px-4 rounded-xl font-black text-xs tracking-wide flex items-center justify-center gap-2 hover:scale-[1.01] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                                            >
+                                                Download custom range
+                                            </button>
+                                        </div>
                                     </div>
                                 )}
                             </div>
@@ -468,7 +516,13 @@ const FollowUpListPage = () => {
                                                     {fu.patientName.substring(0, 2).toUpperCase()}
                                                 </div>
                                                 <div>
-                                                    <p className="font-black text-[#1E293B] group-hover:text-brand-start transition-colors">{fu.patientName}</p>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openContactModal(fu)}
+                                                        className="font-black text-[#1E293B] group-hover:text-brand-start transition-colors hover:underline underline-offset-4"
+                                                    >
+                                                        {fu.patientName}
+                                                    </button>
                                                     <p className="text-[10px] font-bold text-[#94A3B8]">ID: {fu.patientId}</p>
                                                 </div>
                                             </div>
@@ -704,6 +758,50 @@ const FollowUpListPage = () => {
                             {reasonDetailStatus !== 'Rejected' && reasonDetailStatus !== 'Rescheduled' && (
                                 <p className="text-slate-500 italic">No special reason recorded for this status.</p>
                             )}
+                        </div>
+                    </div>
+                </div>
+            )}
+            {contactTarget && (
+                <div className="fixed inset-0 z-[220] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-white w-full max-w-[460px] rounded-3xl shadow-2xl overflow-hidden">
+                        <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-brand-gradient text-white">
+                            <div>
+                                <h3 className="text-lg font-black">Patient Contact</h3>
+                                <p className="text-[10px] font-bold uppercase tracking-widest text-white/80 mt-1">{contactTarget.patientName}</p>
+                            </div>
+                            <button type="button" onClick={() => setContactTarget(null)} className="p-2 text-white/80 hover:text-white">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Patient ID</p>
+                                <p className="font-black text-slate-800">{contactTarget.patientId}</p>
+                            </div>
+                            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                                <div className="flex items-center gap-2 text-slate-500">
+                                    <Phone size={14} />
+                                    <p className="text-[10px] font-black uppercase tracking-widest">Phone</p>
+                                </div>
+                                <p className="font-black text-slate-900">{contactTarget.phone || 'Not available'}</p>
+                            </div>
+                            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                                <div className="flex items-center gap-2 text-slate-500">
+                                    <Mail size={14} />
+                                    <p className="text-[10px] font-black uppercase tracking-widest">Email</p>
+                                </div>
+                                <p className="font-black text-slate-900 break-all">{contactTarget.email || 'Not available'}</p>
+                            </div>
+                        </div>
+                        <div className="p-5 border-t border-slate-100 flex justify-end gap-3 bg-slate-50/60">
+                            <button onClick={() => setContactTarget(null)} className="px-5 py-2.5 text-xs font-black uppercase tracking-widest text-slate-500">Close</button>
+                            <a
+                                href={contactTarget.phone ? `tel:${String(contactTarget.phone).replace(/[^\d+]/g, '')}` : undefined}
+                                className={`px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest text-white ${contactTarget.phone ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-300 pointer-events-none'}`}
+                            >
+                                Call Now
+                            </a>
                         </div>
                     </div>
                 </div>

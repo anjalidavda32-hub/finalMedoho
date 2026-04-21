@@ -1,24 +1,53 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { X, FileText, User, Calendar, Hash, Stethoscope, ImageIcon } from 'lucide-react';
+import { X, FileText, User, Calendar, Hash, Stethoscope, ImageIcon, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 import { formatReportDateForDisplay } from '../reportExportHelpers';
 import { normalizeReportImages } from '../reportImages';
 
+const ZOOM_MIN = 0.35;
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 0.15;
+
 const ReportPreviewModal = ({ report, onClose }) => {
+  const [lightbox, setLightbox] = useState(null);
+  const [zoom, setZoom] = useState(1);
+
+  const openLightbox = useCallback((src, idx) => {
+    setZoom(1);
+    setLightbox({ src, idx });
+  }, []);
+
+  const closeLightbox = useCallback(() => {
+    setLightbox(null);
+    setZoom(1);
+  }, []);
+
   useEffect(() => {
     if (!report) return;
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (lightbox) closeLightbox();
+        else onClose();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [report, onClose]);
+  }, [report, onClose, lightbox, closeLightbox]);
+
+  useEffect(() => {
+    if (lightbox) document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [lightbox]);
 
   if (!report) return null;
 
   const images = normalizeReportImages(report);
 
-  return createPortal(
+  return (
+    <>
+      {createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
       <div
         className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm cursor-default"
@@ -106,14 +135,28 @@ const ReportPreviewModal = ({ report, onClose }) => {
               {images.map((src, idx) => (
                 <figure
                   key={`${report.id}-img-${idx}`}
-                  className="rounded-xl overflow-hidden border border-[#E2E8F0] bg-white shadow-sm"
+                  className="rounded-xl overflow-hidden border border-[#E2E8F0] bg-white shadow-sm group"
                 >
-                  <img
-                    src={src}
-                    alt={`Report attachment ${idx + 1}`}
-                    className="w-full h-auto object-contain max-h-64 bg-slate-100"
-                    loading="lazy"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => openLightbox(src, idx)}
+                    className="block w-full text-left cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[#2ab5b5] focus:ring-inset"
+                    title="Click to zoom"
+                    aria-label={`Zoom report attachment ${idx + 1}`}
+                  >
+                    <img
+                      src={src}
+                      alt={`Report attachment ${idx + 1}`}
+                      className="w-full h-auto object-contain max-h-64 bg-slate-100 transition-transform group-hover:scale-[1.02]"
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.src = normalizeReportImages({ id: report.id })[idx % 2];
+                      }}
+                    />
+                    <span className="flex items-center justify-center gap-1.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#1a6b8a] bg-[#f0fdfa] border-t border-[#E2E8F0]">
+                      <Maximize2 size={12} /> Tap to zoom
+                    </span>
+                  </button>
                   <figcaption className="text-[10px] font-bold text-[#64748B] px-3 py-2 text-center">
                     Attachment {idx + 1}
                   </figcaption>
@@ -131,6 +174,110 @@ const ReportPreviewModal = ({ report, onClose }) => {
       </div>
     </div>,
     document.body
+      )}
+      {lightbox &&
+        createPortal(
+          <ImageZoomLightbox
+            src={lightbox.src}
+            alt={`Report attachment ${lightbox.idx + 1}`}
+            zoom={zoom}
+            setZoom={setZoom}
+            onClose={closeLightbox}
+          />,
+          document.body
+        )}
+    </>
+  );
+};
+
+const ImageZoomLightbox = ({ src, alt, zoom, setZoom, onClose }) => {
+  const clampZoom = useCallback((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)), []);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoom((z) => clampZoom(z + ZOOM_STEP));
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        setZoom((z) => clampZoom(z - ZOOM_STEP));
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose, setZoom, clampZoom]);
+
+  return (
+    <div
+      className="fixed inset-0 z-[10000] flex flex-col bg-black/88 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Image zoom"
+      onClick={onClose}
+    >
+      <div
+        className="flex flex-col h-full min-h-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 shrink-0">
+        <p className="text-xs font-black text-white/90 uppercase tracking-widest">Zoom preview</p>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+            className="p-2.5 rounded-xl bg-white/10 text-white hover:bg-white/20 border border-white/20"
+            aria-label="Zoom out"
+          >
+            <ZoomOut size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            className="px-3 py-2 rounded-xl text-[11px] font-black text-white bg-white/10 hover:bg-white/20 border border-white/20 min-w-[3.5rem]"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+            className="p-2.5 rounded-xl bg-white/10 text-white hover:bg-white/20 border border-white/20"
+            aria-label="Zoom in"
+          >
+            <ZoomIn size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2.5 rounded-xl bg-white/10 text-white hover:bg-rose-500/80 border border-white/20 ml-1"
+            aria-label="Close zoom"
+          >
+            <X size={18} />
+          </button>
+        </div>
+      </div>
+      <div
+        className="flex-1 min-h-0 overflow-auto flex items-center justify-center p-4 cursor-grab active:cursor-grabbing"
+        onWheel={(e) => {
+          e.preventDefault();
+          const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP;
+          setZoom((z) => clampZoom(z + delta));
+        }}
+      >
+        <div
+          className="inline-flex max-w-none"
+          style={{ transform: `scale(${zoom})`, transformOrigin: 'center center', transition: 'transform 0.12s ease-out' }}
+        >
+          <img src={src} alt={alt} className="max-w-[min(100vw,1200px)] max-h-[min(85vh,900px)] w-auto h-auto object-contain select-none pointer-events-none" draggable={false} />
+        </div>
+      </div>
+      <p className="text-center text-[10px] font-bold text-white/50 pb-3 shrink-0">Scroll wheel to zoom · + / − keys</p>
+      </div>
+    </div>
   );
 };
 

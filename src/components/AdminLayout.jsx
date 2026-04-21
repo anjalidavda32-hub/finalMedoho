@@ -1,5 +1,5 @@
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Search, Bell, Menu } from 'lucide-react';
+import { Bell, Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -70,14 +70,6 @@ const AdminLayout = ({ children }) => {
                         >
                             <Menu size={24} />
                         </button>
-                        <div className="w-full max-w-[200px] md:max-w-xs xl:w-96 relative group hidden sm:block">
-                            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-brand-start transition-colors" size={18} />
-                            <input
-                                type="text"
-                                placeholder="Search patients..."
-                                className="w-full bg-slate-100 border border-transparent rounded-2xl py-2 px-12 outline-none text-sm placeholder:text-slate-400 focus:bg-white focus:border-brand-start/20 focus:ring-4 focus:ring-brand-start/5 transition-all font-black shadow-sm"
-                            />
-                        </div>
                     </div>
 
                     <div className="flex items-center gap-3 md:gap-6 ml-auto">

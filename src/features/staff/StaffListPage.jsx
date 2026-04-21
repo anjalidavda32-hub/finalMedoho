@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Plus, Filter, Trash2, Eye, ShieldOff, CheckCircle2, ShieldAlert, FileText } from 'lucide-react';
+import { Search, Plus, Filter, Trash2, Eye, ShieldOff, CheckCircle2, ShieldAlert, FileText, Download } from 'lucide-react';
+import ExcelJS from 'exceljs';
 import { getStaffList, updateStaff, deleteStaff } from './mockStaffStore';
+import ReportExportModal from '../reports/components/ReportExportModal';
+import { isDateInExportRange, exportRangeLabel } from '../../utils/exportDateRange';
 
 const StaffListPage = () => {
     const navigate = useNavigate();
@@ -9,6 +12,7 @@ const StaffListPage = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [filterRole, setFilterRole] = useState('All');
     const [filterStatus, setFilterStatus] = useState('All');
+    const [exportModalOpen, setExportModalOpen] = useState(false);
 
     useEffect(() => {
         setStaff(getStaffList());
@@ -52,20 +56,93 @@ const StaffListPage = () => {
         return { primary: staffItem.role || 'Staff', secondary: null };
     };
 
+    const handleExportConfirm = async ({ preset }) => {
+        const exportRows = filteredStaff.filter((item) => {
+            const candidateDate =
+                item.joinDate ||
+                item.createdAt ||
+                item.createdDate ||
+                item.dateOfJoining ||
+                item.dob ||
+                '';
+            if (!candidateDate) return true;
+            return isDateInExportRange(candidateDate, preset);
+        });
+
+        const workbook = new ExcelJS.Workbook();
+        const worksheet = workbook.addWorksheet('Staff');
+        worksheet.columns = [
+            { header: 'Staff ID', key: 'id', width: 16 },
+            { header: 'Name', key: 'name', width: 24 },
+            { header: 'Role', key: 'role', width: 16 },
+            { header: 'Sub Role', key: 'subRole', width: 18 },
+            { header: 'Specialization', key: 'specialization', width: 22 },
+            { header: 'Mobile', key: 'mobile', width: 16 },
+            { header: 'Email', key: 'email', width: 30 },
+            { header: 'Status', key: 'status', width: 14 },
+            { header: 'KYC Status', key: 'verificationStatus', width: 16 },
+            { header: 'Login Access', key: 'loginAccess', width: 14 },
+        ];
+
+        exportRows.forEach((s) => {
+            const role = getRoleDisplay(s);
+            worksheet.addRow({
+                id: s.id || '',
+                name: s.name || '',
+                role: role.primary || '',
+                subRole: role.secondary || '',
+                specialization: role.primary === 'Staff' ? 'NA' : (s.specialization || 'General'),
+                mobile: s.mobile || '',
+                email: s.email || '',
+                status: s.status || '',
+                verificationStatus: s.verificationStatus || '',
+                loginAccess: s.loginAccess ? 'Enabled' : 'Disabled',
+            });
+        });
+
+        worksheet.getRow(1).font = { bold: true };
+        worksheet.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Medoho_Staff_${exportRangeLabel(preset)}_${new Date().toISOString().split('T')[0]}.xlsx`;
+        a.click();
+        window.URL.revokeObjectURL(url);
+    };
+
     return (
         <div className="min-h-screen bg-[#F8FAFC] p-8 lg:p-10">
+            <ReportExportModal
+                open={exportModalOpen}
+                onClose={() => setExportModalOpen(false)}
+                onConfirm={handleExportConfirm}
+            />
             <div className="max-w-[1440px] mx-auto">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-10">
                     <div>
                         <h1 className="text-3xl font-black text-[#1E293B] tracking-tight mb-2">Staff Management</h1>
                         <p className="text-[#64748B] font-medium">Manage doctors, nurses, receptionists and other healthcare staff.</p>
                     </div>
-                    <button 
-                        onClick={() => navigate('/staff/add')}
-                        className="btn-brand py-3.5 px-8 rounded-2xl font-black text-sm tracking-wide flex items-center gap-2 shadow-2xl shadow-brand-start/30 hover:scale-[1.02] transition-all text-white"
-                    >
-                        <Plus size={20} /> Add New Staff
-                    </button>
+                    <div className="flex items-center gap-3 w-full md:w-auto">
+                        <button
+                            type="button"
+                            onClick={() => setExportModalOpen(true)}
+                            className="bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
+                        >
+                            <Download size={16} /> Download Excel
+                        </button>
+                        <button 
+                            onClick={() => navigate('/staff/add')}
+                            className="btn-brand py-3.5 px-8 rounded-2xl font-black text-sm tracking-wide flex items-center gap-2 shadow-2xl shadow-brand-start/30 hover:scale-[1.02] transition-all text-white"
+                        >
+                            <Plus size={20} /> Add New Staff
+                        </button>
+                    </div>
                 </div>
 
                 <div className="bg-white rounded-[28px] border border-[#E2E8F0] shadow-sm p-6 mb-8 flex flex-col md:flex-row gap-4 items-center justify-between">
@@ -171,18 +248,43 @@ const StaffListPage = () => {
                                             </td>
                                             <td className="px-6 py-4 text-center">
                                                 <div className="flex items-center justify-center gap-2">
-                                                    <button onClick={() => navigate(`/staff/view/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" title="View Profile">
-                                                        <Eye size={18} />
-                                                    </button>
-                                                    <button onClick={() => handleDelete(s.id, s.name)} className="p-2 text-[#64748B] hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all" title="Delete Staff">
-                                                        <Trash2 size={18} />
-                                                    </button>
-                                                    <button onClick={() => navigate(`/staff/documents/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" title="Documents">
-                                                        <FileText size={18} />
-                                                    </button>
-                                                    <button onClick={() => toggleStatus(s.id, s.status)} className={`p-2 rounded-xl transition-all ${s.status === 'Active' ? 'text-[#64748B] hover:text-rose-500 hover:bg-rose-50' : 'text-[#64748B] hover:text-emerald-500 hover:bg-emerald-50'}`} title={s.status === 'Active' ? "Disable Access" : "Enable Access"}>
-                                                        {s.status === 'Active' ? <ShieldOff size={18} /> : <CheckCircle2 size={18} />}
-                                                    </button>
+                                                    <div className="relative group/icon">
+                                                        <button onClick={() => navigate(`/staff/view/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" aria-label="View Profile">
+                                                            <Eye size={18} />
+                                                        </button>
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover/icon:opacity-100 transition-opacity">
+                                                            View Profile
+                                                        </span>
+                                                    </div>
+                                                    <div className="relative group/icon">
+                                                        <button onClick={() => handleDelete(s.id, s.name)} className="p-2 text-[#64748B] hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all" aria-label="Delete Staff">
+                                                            <Trash2 size={18} />
+                                                        </button>
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover/icon:opacity-100 transition-opacity">
+                                                            Delete Staff
+                                                        </span>
+                                                    </div>
+                                                    <div className="relative group/icon">
+                                                        <button onClick={() => navigate(`/staff/documents/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" aria-label="Documents">
+                                                            <FileText size={18} />
+                                                        </button>
+                                                        {String(s.verificationStatus || '').toLowerCase() === 'verified' && (
+                                                            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 text-white border border-white flex items-center justify-center shadow-sm">
+                                                                <span className="text-[10px] font-black leading-none">✓</span>
+                                                            </span>
+                                                        )}
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover/icon:opacity-100 transition-opacity">
+                                                            Documents
+                                                        </span>
+                                                    </div>
+                                                    <div className="relative group/icon">
+                                                        <button onClick={() => toggleStatus(s.id, s.status)} className={`p-2 rounded-xl transition-all ${s.status === 'Active' ? 'text-[#64748B] hover:text-rose-500 hover:bg-rose-50' : 'text-[#64748B] hover:text-emerald-500 hover:bg-emerald-50'}`} aria-label={s.status === 'Active' ? "Disable Access" : "Enable Access"}>
+                                                            {s.status === 'Active' ? <ShieldOff size={18} /> : <CheckCircle2 size={18} />}
+                                                        </button>
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover/icon:opacity-100 transition-opacity">
+                                                            {s.status === 'Active' ? 'Disable Access' : 'Enable Access'}
+                                                        </span>
+                                                    </div>
                                                 </div>
                                             </td>
                                         </tr>

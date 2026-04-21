@@ -7,6 +7,7 @@ export const EXPORT_MODAL_OPTIONS = [
   { value: '1w', label: 'Past 7 Days' },
   { value: '1m', label: 'Past 30 Days' },
   { value: '1y', label: 'Past 1 Year' },
+  { value: 'custom', label: 'Custom Date Range' },
 ];
 
 /** @deprecated use EXPORT_MODAL_OPTIONS; kept for any external imports */
@@ -36,6 +37,16 @@ export function parseRecordDate(value) {
 }
 
 export function getExportRangeBounds(preset) {
+  if (preset && typeof preset === 'object' && preset.value === 'custom') {
+    const start = parseRecordDate(preset.from);
+    const end = parseRecordDate(preset.to);
+    if (!start || !end) return null;
+    const s = new Date(start);
+    const e = new Date(end);
+    s.setHours(0, 0, 0, 0);
+    e.setHours(23, 59, 59, 999);
+    return { start: s, end: e };
+  }
   const end = new Date();
   end.setHours(23, 59, 59, 999);
   const start = new Date();
@@ -48,14 +59,19 @@ export function getExportRangeBounds(preset) {
 }
 
 export function isDateInExportRange(dateValue, preset) {
-  if (preset === 'all') return true;
+  if (preset === 'all' || (preset && typeof preset === 'object' && preset.value === 'all')) return true;
   const d = parseRecordDate(dateValue);
   if (!d) return false;
   const { start, end } = getExportRangeBounds(preset);
+  if (!start || !end) return false;
   return d >= start && d <= end;
 }
 
 export function exportRangeLabel(preset) {
+  if (preset && typeof preset === 'object' && preset.value === 'custom') {
+    if (preset.from && preset.to) return `Custom_${preset.from}_to_${preset.to}`;
+    return 'Custom_Range';
+  }
   const opt = EXPORT_MODAL_OPTIONS.find((o) => o.value === preset);
   return opt ? opt.label.replace(/\s+/g, '_') : 'Range';
 }

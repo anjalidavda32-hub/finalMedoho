@@ -171,18 +171,38 @@ const StaffListPage = () => {
                                             </td>
                                             <td className="px-6 py-4 text-center">
                                                 <div className="flex items-center justify-center gap-2">
-                                                    <button onClick={() => navigate(`/staff/view/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" title="View Profile">
-                                                        <Eye size={18} />
-                                                    </button>
-                                                    <button onClick={() => handleDelete(s.id, s.name)} className="p-2 text-[#64748B] hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all" title="Delete Staff">
-                                                        <Trash2 size={18} />
-                                                    </button>
-                                                    <button onClick={() => navigate(`/staff/documents/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" title="Documents">
-                                                        <FileText size={18} />
-                                                    </button>
-                                                    <button onClick={() => toggleStatus(s.id, s.status)} className={`p-2 rounded-xl transition-all ${s.status === 'Active' ? 'text-[#64748B] hover:text-rose-500 hover:bg-rose-50' : 'text-[#64748B] hover:text-emerald-500 hover:bg-emerald-50'}`} title={s.status === 'Active' ? "Disable Access" : "Enable Access"}>
-                                                        {s.status === 'Active' ? <ShieldOff size={18} /> : <CheckCircle2 size={18} />}
-                                                    </button>
+                                                    <div className="relative group">
+                                                        <button onClick={() => navigate(`/staff/view/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" aria-label="View Profile">
+                                                            <Eye size={18} />
+                                                        </button>
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                                            View Profile
+                                                        </span>
+                                                    </div>
+                                                    <div className="relative group">
+                                                        <button onClick={() => handleDelete(s.id, s.name)} className="p-2 text-[#64748B] hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all" aria-label="Delete Staff">
+                                                            <Trash2 size={18} />
+                                                        </button>
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                                            Delete Staff
+                                                        </span>
+                                                    </div>
+                                                    <div className="relative group">
+                                                        <button onClick={() => navigate(`/staff/documents/${s.id}`)} className="p-2 text-[#64748B] hover:text-brand-start hover:bg-brand-start/10 rounded-xl transition-all" aria-label="Documents">
+                                                            <FileText size={18} />
+                                                        </button>
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                                            Documents
+                                                        </span>
+                                                    </div>
+                                                    <div className="relative group">
+                                                        <button onClick={() => toggleStatus(s.id, s.status)} className={`p-2 rounded-xl transition-all ${s.status === 'Active' ? 'text-[#64748B] hover:text-rose-500 hover:bg-rose-50' : 'text-[#64748B] hover:text-emerald-500 hover:bg-emerald-50'}`} aria-label={s.status === 'Active' ? "Disable Access" : "Enable Access"}>
+                                                            {s.status === 'Active' ? <ShieldOff size={18} /> : <CheckCircle2 size={18} />}
+                                                        </button>
+                                                        <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#0f172a] px-2.5 py-1 text-[10px] font-black text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                                            {s.status === 'Active' ? 'Disable Access' : 'Enable Access'}
+                                                        </span>
+                                                    </div>
                                                 </div>
                                             </td>
                                         </tr>

@@ -18,10 +18,42 @@ export function getDefaultReportImages(reportId) {
 }
 
 export function normalizeReportImages(report) {
-  if (report.images && Array.isArray(report.images) && report.images.length > 0) {
-    return report.images;
+  if (report?.images && Array.isArray(report.images) && report.images.length > 0) {
+    const normalized = report.images
+      .map((item) => {
+        if (!item) return '';
+        if (typeof item === 'string') return item.trim();
+        if (typeof item === 'object') {
+          return String(
+            item.preview ||
+            item.src ||
+            item.url ||
+            item.dataUrl ||
+            item.fileUrl ||
+            ''
+          ).trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
+
+    if (normalized.length > 0) {
+      return normalized;
+    }
   }
-  return getDefaultReportImages(report.id);
+
+  const singlePreview = String(
+    report?.preview ||
+    report?.previewUrl ||
+    report?.fileUrl ||
+    report?.url ||
+    ''
+  ).trim();
+  if (singlePreview) {
+    return [singlePreview];
+  }
+
+  return getDefaultReportImages(report?.id || 'UNKNOWN');
 }
 
 /**

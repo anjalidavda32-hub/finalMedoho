@@ -180,10 +180,10 @@ const ReportListPage = () => {
             <button
               type="button"
               onClick={() => setExportModalOpen(true)}
-              className={`${brandBtn} py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center justify-center gap-2 active:scale-[0.98]`}
+              className="bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
             >
               <Download size={18} strokeWidth={2.5} />
-              Export File
+              Download Excel
             </button>
             <button
               type="button"

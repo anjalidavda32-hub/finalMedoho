@@ -5,9 +5,15 @@ import { EXPORT_MODAL_OPTIONS } from '../utils/exportDateRange';
 
 const ExportRangePickerModal = ({ open, onClose, onSelectRange }) => {
   const [preset, setPreset] = useState('1m');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
 
   useEffect(() => {
-    if (open) setPreset('1m');
+    if (open) {
+      setPreset('1m');
+      setCustomFrom('');
+      setCustomTo('');
+    }
   }, [open]);
 
   useEffect(() => {
@@ -24,9 +30,18 @@ const ExportRangePickerModal = ({ open, onClose, onSelectRange }) => {
   if (!open) return null;
 
   const handleConfirm = () => {
-    onSelectRange(preset);
+    const selectedPreset =
+      preset === 'custom'
+        ? {
+            value: 'custom',
+            from: customFrom,
+            to: customTo,
+          }
+        : preset;
+    onSelectRange(selectedPreset);
     onClose();
   };
+  const isCustomInvalid = preset === 'custom' && (!customFrom || !customTo || customFrom > customTo);
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
@@ -94,11 +109,38 @@ const ExportRangePickerModal = ({ open, onClose, onSelectRange }) => {
               </span>
             </div>
           </div>
+          {preset === 'custom' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-black text-[#64748B] uppercase tracking-[0.12em] mb-1.5">
+                  From
+                </label>
+                <input
+                  type="date"
+                  value={customFrom}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white py-3 px-3.5 text-sm font-bold text-[#1E293B] outline-none focus:ring-4 focus:ring-[#1a6b8a]/10 focus:border-[#1a6b8a]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-black text-[#64748B] uppercase tracking-[0.12em] mb-1.5">
+                  To
+                </label>
+                <input
+                  type="date"
+                  value={customTo}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white py-3 px-3.5 text-sm font-bold text-[#1E293B] outline-none focus:ring-4 focus:ring-[#1a6b8a]/10 focus:border-[#1a6b8a]"
+                />
+              </div>
+            </div>
+          )}
 
           <button
             type="button"
             onClick={handleConfirm}
-            className="w-full py-4 rounded-xl font-black text-[14px] tracking-wide text-white bg-gradient-to-r from-[#2ab5b5] to-[#1a6b8a] shadow-lg shadow-[#1a6b8a]/25 hover:brightness-105 active:scale-[0.99] transition-all"
+            disabled={isCustomInvalid}
+            className="w-full py-4 rounded-xl font-black text-[14px] tracking-wide text-white bg-gradient-to-r from-[#2ab5b5] to-[#1a6b8a] shadow-lg shadow-[#1a6b8a]/25 hover:brightness-105 active:scale-[0.99] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Download
           </button>

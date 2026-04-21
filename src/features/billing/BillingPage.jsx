@@ -389,9 +389,9 @@ const BillingPage = () => {
                     <button 
                         type="button"
                         onClick={() => setExportPickerOpen(true)}
-                        className="bg-white border-[1.5px] border-[#E2E8F0] text-[#1a6b8a] py-[13px] px-[20px] rounded-[14px] font-black text-[13px] tracking-[0.02em] flex items-center justify-center gap-2 hover:border-[#1a6b8a] hover:bg-[#1a6b8a]/5 shadow-[0_4px_12px_rgba(0,0,0,0.02)] transition-all"
+                        className="bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
                     >
-                        <Download size={18} strokeWidth={2.5} /> <span className="hidden sm:inline">Export File</span>
+                        <Download size={18} strokeWidth={2.5} /> <span className="hidden sm:inline">Download Excel</span>
                     </button>
                     <button 
                         onClick={openModal}

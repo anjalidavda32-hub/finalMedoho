@@ -13,6 +13,8 @@ const PatientListPage = () => {
     const [filterDate, setFilterDate] = useState('');
     const [downloadPeriod, setDownloadPeriod] = useState('All Time');
     const [showDownloadModal, setShowDownloadModal] = useState(false);
+    const [customFromDate, setCustomFromDate] = useState('');
+    const [customToDate, setCustomToDate] = useState('');
 
     // pathname + key: refetch when you navigate back to this screen (stable dep array length for Fast Refresh)
     useEffect(() => {
@@ -54,6 +56,13 @@ const PatientListPage = () => {
             const refStr = p.appointmentDate || p.joinDate;
             const refDate = refStr ? new Date(refStr) : null;
             if (!refDate || Number.isNaN(refDate.getTime())) return false;
+            if (downloadPeriod === 'Custom') {
+                if (!customFromDate || !customToDate) return false;
+                const from = new Date(customFromDate);
+                const to = new Date(customToDate);
+                if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return false;
+                return refDate >= from && refDate <= to;
+            }
             const daysDiff = (now.getTime() - refDate.getTime()) / (1000 * 3600 * 24);
             if (downloadPeriod === 'Weekly') return daysDiff <= 7;
             if (downloadPeriod === 'Monthly') return daysDiff <= 30;
@@ -176,7 +185,6 @@ const PatientListPage = () => {
                                 <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] uppercase tracking-widest text-[#64748B] font-black">
                                     <th className="px-6 py-4">Patient Info</th>
                                     <th className="px-6 py-4">Contact</th>
-                                    <th className="px-6 py-4">Department</th>
                                     <th className="px-6 py-4 text-center">Visits</th>
                                     <th className="px-6 py-4">Visit time</th>
                                     <th className="px-6 py-4">Status</th>
@@ -186,7 +194,7 @@ const PatientListPage = () => {
                             <tbody>
                                 {filteredPatients.length === 0 ? (
                                     <tr>
-                                        <td colSpan="7" className="px-6 py-10 text-center text-[#64748B] font-medium">No patients found.</td>
+                                        <td colSpan="6" className="px-6 py-10 text-center text-[#64748B] font-medium">No patients found.</td>
                                     </tr>
                                 ) : (
                                     filteredPatients.map((p) => (
@@ -205,9 +213,6 @@ const PatientListPage = () => {
                                             <td className="px-6 py-4">
                                                 <p className="text-[13px] font-bold text-[#1E293B]">{p.phone}</p>
                                                 <p className="text-xs font-medium text-[#94A3B8]">{p.email}</p>
-                                            </td>
-                                            <td className="px-6 py-4">
-                                                <span className="bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1 rounded-lg text-xs font-bold">{p.department}</span>
                                             </td>
                                             <td className="px-6 py-4 text-center">
                                                 <span className="inline-flex min-w-[2.25rem] h-9 items-center justify-center rounded-full bg-brand-start/10 text-brand-start text-sm font-black border border-brand-start/15 tabular-nums">
@@ -274,8 +279,38 @@ const PatientListPage = () => {
                                     <option value="Weekly">Past 7 Days</option>
                                     <option value="Monthly">Past 30 Days</option>
                                     <option value="Yearly">Past 1 Year</option>
+                                    <option value="Custom">Custom Date Range</option>
                                 </select>
                             </div>
+                            {downloadPeriod === 'Custom' && (
+                                <div className="space-y-3">
+                                    <label className="text-[10px] font-black text-[#1E293B] uppercase tracking-widest pl-1">
+                                        Custom Calendar Range
+                                    </label>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div className="space-y-1.5">
+                                            <p className="text-[10px] font-black text-[#64748B] uppercase tracking-wider pl-1">From</p>
+                                            <input
+                                                type="date"
+                                                value={customFromDate}
+                                                max={customToDate || undefined}
+                                                onChange={(e) => setCustomFromDate(e.target.value)}
+                                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-brand-start focus:ring-2 focus:ring-brand-start/15"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <p className="text-[10px] font-black text-[#64748B] uppercase tracking-wider pl-1">To</p>
+                                            <input
+                                                type="date"
+                                                value={customToDate}
+                                                min={customFromDate || undefined}
+                                                onChange={(e) => setCustomToDate(e.target.value)}
+                                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-brand-start focus:ring-2 focus:ring-brand-start/15"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                             <button onClick={exportToExcel} className="w-full py-4 rounded-xl bg-brand-gradient text-white font-black text-[11px] uppercase tracking-widest hover:scale-105 transition-all shadow-xl shadow-brand-start/20 flex justify-center items-center gap-2">
                                 <Download size={16} /> Download Excel File
                             </button>

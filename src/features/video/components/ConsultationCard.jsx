@@ -89,7 +89,7 @@ const ConsultationCard = ({ consultation, onStart, onReject }) => {
                         }}
                         className={`flex-1 flex items-center justify-center gap-2 py-3.5 px-6 rounded-2xl font-black text-xs tracking-widest transition-all cursor-pointer ${
                             status === 'Pending' 
-                            ? 'bg-[#0891b2] text-white shadow-lg shadow-cyan-900/20 hover:bg-[#155e75] active:scale-95' 
+                            ? 'bg-brand-gradient text-white shadow-lg shadow-brand-start/20 hover:brightness-105 active:scale-95' 
                             : 'bg-slate-100 text-slate-400 cursor-not-allowed opacity-60'
                         }`}
                     >
