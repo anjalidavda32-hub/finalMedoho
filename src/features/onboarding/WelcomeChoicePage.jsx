@@ -8,7 +8,7 @@ const WelcomeChoicePage = () => {
   const freeFeatures = [
     "Start immediately - No approval needed",
     "Set your own consultation price",
-    "Earn 70% per consultation",
+    "Earn per consultation from day one",
     "Access today's appointments",
     "View earnings dashboard",
     "Create prescriptions & create patients community"

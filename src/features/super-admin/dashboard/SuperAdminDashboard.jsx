@@ -138,6 +138,21 @@ const plans = [
     }
 ];
 
+/** Short label for list rows: Video / In clinic */
+const getAppointmentTypeShortLabel = (normalizedType) => {
+    if (normalizedType === 'Video Consultation') return 'Video';
+    if (normalizedType === 'In Person') return 'In clinic';
+    return normalizedType || '—';
+};
+
+/** Type label text color only — not a control, so no border / shadow / pill */
+const getAppointmentTypeTextClass = (normalizedType) => {
+    if (normalizedType === 'Video Consultation') {
+        return 'text-[#1a6b8a]';
+    }
+    return 'text-[#64748B]';
+};
+
 const SuperAdminDashboard = () => {
     const navigate = useNavigate();
     const location = useLocation();
@@ -225,11 +240,7 @@ const SuperAdminDashboard = () => {
                 <div className={`transition-all duration-500`}>
                     <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 sm:gap-4 mb-4 sm:mb-6 lg:mb-8">
                         <div>
-                            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-[#1E293B] mb-2 tracking-tight">Welcome back, Super Admin!</h1>
-                            <p className="text-sm sm:text-base text-[#475569] font-medium flex items-center gap-2">
-                                <span className="w-2 h-2 bg-brand-start rounded-full animate-pulse"></span>
-                                Here's what's happening with your practice today.
-                            </p>
+                            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-[#1E293B] tracking-tight">Welcome back, Super Admin!</h1>
                         </div>
 
                     </div>
@@ -285,18 +296,23 @@ const SuperAdminDashboard = () => {
                                     </div>
                                 ) : (
                                     dashboardStats.latestAppointments.map((appt) => (
-                                        <div key={`latest-appt-${appt.id}-${appt.appointmentDate}-${appt.appointmentTime}`} className="flex items-center justify-between p-3 bg-slate-50/60 hover:bg-slate-50 transition-colors border border-transparent hover:border-slate-100 rounded-xl">
-                                            <div className="min-w-0">
+                                        <div key={`latest-appt-${appt.id}-${appt.appointmentDate}-${appt.appointmentTime}`} className="grid grid-cols-1 min-[400px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3 p-3 bg-slate-50/60 hover:bg-slate-50 transition-colors border border-transparent hover:border-slate-100 rounded-xl">
+                                            <div className="min-w-0 min-[400px]:pr-0">
                                                 <p className="text-sm font-black text-[#1E293B] truncate">{appt.name}</p>
                                                 <p className="text-[11px] font-bold text-[#64748B] mt-0.5 truncate">
                                                     {appt.id} · {appt.appointmentDate} · {appt.appointmentTime}
                                                 </p>
                                             </div>
-                                            <div className="ml-3 flex items-center gap-2 shrink-0">
+                                            <p
+                                                className={`text-center text-xs sm:text-sm font-bold whitespace-nowrap min-[400px]:px-1 ${getAppointmentTypeTextClass(appt.consultationType)}`}
+                                            >
+                                                {getAppointmentTypeShortLabel(appt.consultationType)}
+                                            </p>
+                                            <div className="min-[400px]:flex min-[400px]:justify-end">
                                                 <button
                                                     type="button"
                                                     onClick={() => handleOpenAppointment(appt)}
-                                                    className="bg-white border border-[#E2E8F0] text-[#1a6b8a] py-1 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 hover:border-[#1a6b8a] hover:bg-[#1a6b8a]/5 transition-all"
+                                                    className="w-full min-[400px]:w-auto justify-center bg-white border border-[#E2E8F0] text-[#1a6b8a] py-1.5 min-[400px]:py-1 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 hover:border-[#1a6b8a] hover:bg-[#1a6b8a]/5 transition-all"
                                                 >
                                                     <Eye size={12} />
                                                     View

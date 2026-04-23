@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
     Search, Calendar, Clock, User,
     CheckCircle2, XCircle,
-    AlertCircle, X, Info, FileSpreadsheet, ChevronDown, Phone, Mail
+    AlertCircle, X, Info, Download, Phone, Mail
 } from 'lucide-react';
 import ExcelJS from 'exceljs';
 import { getFollowUpList, updateFollowUp } from '../mockFollowUpStore';
@@ -116,22 +116,14 @@ const followUpMatchesPeriod = (followUpDateStr, anchorYmd, period) => {
     return true;
 };
 
-const EXCEL_EXPORT_CHOICES = [
-    { id: 'all', label: 'All dates' },
-    { id: 'week', label: 'This week' },
-    { id: 'month', label: 'This month' },
-    { id: 'year', label: 'This year' },
-    { id: 'custom', label: 'Custom date range' }
-];
-
 const FollowUpListPage = () => {
     const [followUps, setFollowUps] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [statusFilter, setStatusFilter] = useState('All');
     const [selectedDate, setSelectedDate] = useState(getTodayDate());
     const [hasUserChangedDate, setHasUserChangedDate] = useState(false);
-    const [excelMenuOpen, setExcelMenuOpen] = useState(false);
-    const excelMenuRef = useRef(null);
+    const [showDownloadModal, setShowDownloadModal] = useState(false);
+    const [downloadPeriod, setDownloadPeriod] = useState('all');
     const [activeActionId, setActiveActionId] = useState(null);
     const [rejectTarget, setRejectTarget] = useState(null);
     const [rescheduleTarget, setRescheduleTarget] = useState(null);
@@ -167,22 +159,28 @@ const FollowUpListPage = () => {
     }, []);
 
     useEffect(() => {
-        if (!excelMenuOpen) return;
-        const close = (e) => {
-            if (excelMenuRef.current && !excelMenuRef.current.contains(e.target)) {
-                setExcelMenuOpen(false);
-            }
+        if (!activeActionId) return;
+        const closeOnOutside = (event) => {
+            const target = event.target;
+            if (target instanceof Element && target.closest('[data-followup-action-menu="true"]')) return;
+            setActiveActionId(null);
         };
-        const onKey = (e) => {
-            if (e.key === 'Escape') setExcelMenuOpen(false);
+        const closeOnEscape = (event) => {
+            if (event.key === 'Escape') setActiveActionId(null);
         };
-        document.addEventListener('mousedown', close);
-        document.addEventListener('keydown', onKey);
+        document.addEventListener('mousedown', closeOnOutside);
+        document.addEventListener('touchstart', closeOnOutside);
+        document.addEventListener('keydown', closeOnEscape);
         return () => {
-            document.removeEventListener('mousedown', close);
-            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('mousedown', closeOnOutside);
+            document.removeEventListener('touchstart', closeOnOutside);
+            document.removeEventListener('keydown', closeOnEscape);
         };
-    }, [excelMenuOpen]);
+    }, [activeActionId]);
+
+    useEffect(() => {
+        setActiveActionId(null);
+    }, [statusFilter]);
 
     const refreshFollowUps = () => setFollowUps(getFollowUpList());
 
@@ -250,7 +248,16 @@ const FollowUpListPage = () => {
         return matchesSearch && matchesStatus && matchesDate;
     });
 
-    const exportToExcel = async (period, customRange = null) => {
+    const exportToExcel = async () => {
+        const period = downloadPeriod;
+        if (
+            period === 'custom' &&
+            (!customExportFrom || !customExportTo || customExportFrom > customExportTo)
+        ) {
+            return;
+        }
+        const customRange =
+            period === 'custom' ? { from: customExportFrom, to: customExportTo } : null;
         const exportRows = followUps.filter((fu) => {
             const matchesSearch =
                 fu.patientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -326,11 +333,13 @@ const FollowUpListPage = () => {
         anchor.download = `Follow-ups_${periodSlug}_${rangePart}.xlsx`;
         anchor.click();
         window.URL.revokeObjectURL(url);
+        setShowDownloadModal(false);
     };
 
     const getStatusStyle = (status) => {
         switch (status) {
             case 'Completed': return "bg-emerald-50 text-emerald-600 border-emerald-100";
+            case 'Scheduled': return "bg-amber-50 text-amber-600 border-amber-100";
             case 'Missed':
             case 'Rejected':
                 return "bg-rose-50 text-rose-600 border-rose-100";
@@ -364,7 +373,7 @@ const FollowUpListPage = () => {
                     {/* Stats Summary */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4 sm:mb-5">
                         {[
-                            { label: "Pending Today", val: "5", icon: <Clock size={20}/>, color: "text-amber-500", bg: "bg-amber-50" },
+                            { label: "Scheduled Today", val: "5", icon: <Clock size={20}/>, color: "text-amber-500", bg: "bg-amber-50" },
                             { label: "Completed", val: "28", icon: <CheckCircle2 size={20}/>, color: "text-emerald-500", bg: "bg-emerald-50" },
                             { label: "Missed Visits", val: "3", icon: <XCircle size={20}/>, color: "text-rose-500", bg: "bg-rose-50" },
                             { label: "Total Managed", val: "156", icon: <User size={20}/>, color: "text-brand-start", bg: "bg-brand-start/10" }
@@ -379,22 +388,25 @@ const FollowUpListPage = () => {
                         ))}
                     </div>
 
-                    {/* Filters & Actions bar — compact; xl+ single row */}
-                    <div className="bg-gradient-to-r from-white via-[#f8fffe] to-white rounded-xl border border-[#E2E8F0] shadow-sm p-2 sm:p-3 mb-4 sm:mb-5">
-                        <div className="flex flex-col lg:flex-row lg:items-center lg:gap-3 gap-2.5 w-full min-w-0">
-                            <div className="flex flex-col sm:flex-row sm:items-stretch gap-2 min-w-0 lg:flex-1 lg:min-w-[280px]">
-                                <div className="relative flex-1 min-w-0 max-w-full group">
+                    {/* Filters & Actions — full-width grid on lg+ */}
+                    <div className="bg-gradient-to-r from-white via-[#f8fffe] to-white rounded-xl border border-[#E2E8F0] shadow-sm p-3 sm:p-4 mb-4 sm:mb-5 w-full min-w-0">
+                        <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-12 lg:items-center lg:gap-x-4 lg:gap-y-3">
+                            <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-3 lg:col-span-5 xl:col-span-5 2xl:col-span-4">
+                                <div className="relative min-w-0 flex-1 group">
                                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8] group-focus-within:text-brand-start transition-colors pointer-events-none z-[1]" size={17} />
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         placeholder="Search by patient name or ID..."
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
-                                        className="w-full h-10 min-w-0 bg-slate-50 border border-slate-200 rounded-lg py-0 pl-10 pr-3 text-sm outline-none font-medium focus:bg-white focus:border-brand-start/30 focus:ring-1 focus:ring-brand-start/15 transition-all"
+                                        className="h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 py-0 pl-10 pr-3 text-sm font-medium outline-none transition-all focus:border-brand-start/40 focus:bg-white focus:ring-2 focus:ring-brand-start/10 sm:h-10"
                                     />
                                 </div>
-                                <label htmlFor="followup-date-filter" className="relative flex items-center gap-0 shrink-0 w-full sm:w-[200px] lg:w-[200px] h-10 rounded-lg border border-[#E2E8F0] bg-slate-50 pl-3 pr-2 focus-within:bg-white focus-within:border-brand-start/30 focus-within:ring-1 focus-within:ring-brand-start/15 transition-all cursor-pointer">
-                                    <Calendar className="text-brand-start/80 shrink-0 pointer-events-none" size={18} aria-hidden />
+                                <label
+                                    htmlFor="followup-date-filter"
+                                    className="relative flex h-11 shrink-0 cursor-pointer items-center gap-0 rounded-xl border border-[#E2E8F0] bg-slate-50 pl-3 pr-2 transition-all focus-within:border-brand-start/40 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-start/10 sm:h-10 w-full sm:w-[min(100%,220px)] lg:w-[200px] lg:shrink-0"
+                                >
+                                    <Calendar className="pointer-events-none shrink-0 text-brand-start/80" size={18} aria-hidden />
                                     <input
                                         id="followup-date-filter"
                                         type="date"
@@ -403,93 +415,34 @@ const FollowUpListPage = () => {
                                             setSelectedDate(e.target.value);
                                             setHasUserChangedDate(true);
                                         }}
-                                        className="flex-1 min-w-0 h-full bg-transparent py-0 pl-2 pr-0 text-[13px] font-bold text-[#475569] outline-none cursor-pointer"
+                                        className="h-full min-w-0 flex-1 cursor-pointer bg-transparent py-0 pl-2 pr-0 text-[13px] font-bold text-[#475569] outline-none"
                                     />
                                 </label>
                             </div>
-                            <div className="flex flex-wrap items-center gap-1.5 lg:flex-1 lg:justify-center min-w-0 lg:px-1">
-                                {['All', 'Pending', 'Completed', 'Rejected', 'Rescheduled'].map(status => (
+                            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 overflow-x-auto overflow-y-hidden pb-1 lg:col-span-7 xl:col-span-5 2xl:col-span-5 lg:flex-nowrap lg:justify-start xl:justify-center lg:py-0.5 [scrollbar-width:thin]">
+                                {['All', 'Scheduled', 'Completed', 'Rejected', 'Rescheduled'].map((status) => (
                                     <button
                                         type="button"
                                         key={status}
                                         onClick={() => setStatusFilter(status)}
-                                        className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-black uppercase tracking-widest transition-all whitespace-nowrap border shrink-0 ${
-                                            statusFilter === status 
-                                            ? 'bg-brand-gradient text-white border-transparent shadow-sm shadow-brand-start/20' 
-                                            : 'bg-white text-[#0f766e] border-[#99f6e4] hover:bg-[#f0fdfa]'
+                                        className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-[10px] font-black uppercase tracking-widest transition-all sm:px-3 sm:text-[11px] whitespace-nowrap ${
+                                            statusFilter === status
+                                                ? 'border-transparent bg-brand-gradient text-white shadow-sm shadow-brand-start/20'
+                                                : 'border-[#99f6e4] bg-white text-[#0f766e] hover:bg-[#f0fdfa]'
                                         }`}
                                     >
                                         {status}
                                     </button>
                                 ))}
                             </div>
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-1.5 w-full lg:w-auto lg:shrink-0 lg:min-w-[180px] pt-1.5 border-t border-slate-100 lg:border-t-0 lg:pt-0">
-                            <p className="text-[10px] font-bold text-[#94A3B8] uppercase tracking-wider lg:hidden">
-                                Export
-                            </p>
-                            <div className="relative w-full sm:w-auto lg:ml-auto" ref={excelMenuRef}>
+                            <div className="flex w-full min-w-0 justify-stretch border-t border-slate-100 pt-3 sm:justify-end sm:border-t-0 sm:pt-0 lg:col-span-12 xl:col-span-2 2xl:col-span-3 lg:justify-end">
                                 <button
                                     type="button"
-                                    onClick={() => setExcelMenuOpen((o) => !o)}
-                                    aria-expanded={excelMenuOpen}
-                                    aria-haspopup="menu"
-                                    className="w-full lg:w-full bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide inline-flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm min-h-[40px] touch-manipulation whitespace-nowrap"
+                                    onClick={() => setShowDownloadModal(true)}
+                                    className="inline-flex h-11 w-full min-w-0 items-center justify-center gap-2 rounded-2xl border-2 border-[#E2E8F0] bg-white py-0 px-5 text-sm font-black tracking-wide text-[#64748B] shadow-sm transition-all hover:scale-[1.02] hover:border-[#CBD5E1] hover:text-[#1E293B] sm:h-[42px] sm:w-auto sm:min-w-[188px] sm:px-6"
                                 >
-                                    <FileSpreadsheet size={16} className="shrink-0" />
-                                    <span className="truncate">Download Excel</span>
-                                    <ChevronDown size={16} className={`shrink-0 opacity-70 transition-transform ${excelMenuOpen ? 'rotate-180' : ''}`} />
+                                    <Download size={14} className="shrink-0" /> Download Excel
                                 </button>
-                                {excelMenuOpen && (
-                                    <div
-                                        role="menu"
-                                        className="absolute z-[100] left-0 right-0 sm:left-auto sm:right-0 mt-2 w-full sm:w-56 rounded-2xl border border-[#E2E8F0] bg-white py-1.5 shadow-xl shadow-slate-200/80 ring-1 ring-black/5 max-h-[70vh] overflow-y-auto"
-                                    >
-                                        <p className="px-3 py-2 text-[9px] font-black uppercase tracking-widest text-[#94A3B8] border-b border-slate-100 mb-1">
-                                            Date range (uses date above)
-                                        </p>
-                                        {EXCEL_EXPORT_CHOICES.map(({ id, label }) => (
-                                            <button
-                                                key={id}
-                                                type="button"
-                                                role="menuitem"
-                                                onClick={async () => {
-                                                    if (id === 'custom') return;
-                                                    setExcelMenuOpen(false);
-                                                    await exportToExcel(id);
-                                                }}
-                                                className="w-full text-left px-4 py-3 text-sm font-bold text-[#334155] hover:bg-[#f0fdfa] hover:text-[#0f766e] transition-colors"
-                                            >
-                                                {label}
-                                            </button>
-                                        ))}
-                                        <div className="px-3 py-3 border-t border-slate-100 space-y-2">
-                                            <input
-                                                type="date"
-                                                value={customExportFrom}
-                                                onChange={(e) => setCustomExportFrom(e.target.value)}
-                                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold text-[#475569] outline-none focus:border-brand-start"
-                                            />
-                                            <input
-                                                type="date"
-                                                value={customExportTo}
-                                                onChange={(e) => setCustomExportTo(e.target.value)}
-                                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold text-[#475569] outline-none focus:border-brand-start"
-                                            />
-                                            <button
-                                                type="button"
-                                                disabled={!customExportFrom || !customExportTo || customExportFrom > customExportTo}
-                                                onClick={async () => {
-                                                    setExcelMenuOpen(false);
-                                                    await exportToExcel('custom', { from: customExportFrom, to: customExportTo });
-                                                }}
-                                                className="w-full bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3 px-4 rounded-xl font-black text-xs tracking-wide flex items-center justify-center gap-2 hover:scale-[1.01] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                                            >
-                                                Download custom range
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
                             </div>
                         </div>
                     </div>
@@ -543,7 +496,7 @@ const FollowUpListPage = () => {
                                             </span>
                                         </td>
                                         <td className="px-4 md:px-8 py-4 md:py-5 text-right">
-                                            <div className="relative inline-flex items-center gap-2 text-left">
+                                            <div data-followup-action-menu="true" className="relative inline-flex items-center gap-2 text-left">
                                                 <button
                                                     type="button"
                                                     onClick={() => setReasonViewTarget(fu)}
@@ -762,6 +715,88 @@ const FollowUpListPage = () => {
                     </div>
                 </div>
             )}
+
+            {showDownloadModal && (
+                <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-white w-full max-w-[400px] rounded-[32px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+                        <div className="bg-brand-gradient p-6 text-white relative flex justify-between items-start">
+                            <div className="flex flex-col gap-1.5 pt-1">
+                                <div className="flex items-center gap-2 font-black text-lg tracking-tight">
+                                    <Download size={20} />
+                                    Download Follow-ups
+                                </div>
+                                <p className="text-[10px] uppercase tracking-[0.1em] font-bold text-emerald-50">
+                                    Select export timeframe
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowDownloadModal(false)}
+                                className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0"
+                            >
+                                <X size={14} />
+                            </button>
+                        </div>
+                        <div className="p-8 space-y-6">
+                            <p className="text-[10px] font-bold text-[#94A3B8] -mt-2 pl-1">
+                                Week, month, and year use the date picker in the list filter as reference.
+                            </p>
+                            <div className="space-y-3">
+                                <label className="text-[10px] font-black text-[#1E293B] uppercase tracking-widest pl-1">
+                                    Target period
+                                </label>
+                                <select
+                                    value={downloadPeriod}
+                                    onChange={(e) => setDownloadPeriod(e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3.5 text-sm font-bold text-slate-700 outline-none focus:border-brand-start cursor-pointer shadow-sm"
+                                >
+                                    <option value="all">All dates</option>
+                                    <option value="week">This week</option>
+                                    <option value="month">This month</option>
+                                    <option value="year">This year</option>
+                                    <option value="custom">Custom date range</option>
+                                </select>
+                            </div>
+                            {downloadPeriod === 'custom' && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-2">
+                                        <label className="text-[10px] font-black text-[#1E293B] uppercase tracking-widest pl-1">
+                                            From
+                                        </label>
+                                        <input
+                                            type="date"
+                                            value={customExportFrom}
+                                            onChange={(e) => setCustomExportFrom(e.target.value)}
+                                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-brand-start shadow-sm"
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <label className="text-[10px] font-black text-[#1E293B] uppercase tracking-widest pl-1">To</label>
+                                        <input
+                                            type="date"
+                                            value={customExportTo}
+                                            onChange={(e) => setCustomExportTo(e.target.value)}
+                                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-brand-start shadow-sm"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                            <button
+                                type="button"
+                                onClick={exportToExcel}
+                                disabled={
+                                    downloadPeriod === 'custom' &&
+                                    (!customExportFrom || !customExportTo || customExportFrom > customExportTo)
+                                }
+                                className="w-full py-4 rounded-xl bg-brand-gradient text-white font-black text-[11px] uppercase tracking-widest hover:scale-105 transition-all shadow-xl shadow-brand-start/20 flex justify-center items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                            >
+                                <Download size={16} /> Download Excel File
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {contactTarget && (
                 <div className="fixed inset-0 z-[220] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
                     <div className="bg-white w-full max-w-[460px] rounded-3xl shadow-2xl overflow-hidden">

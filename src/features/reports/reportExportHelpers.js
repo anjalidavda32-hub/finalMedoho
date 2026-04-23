@@ -1,4 +1,5 @@
 import { isDateInExportRange, parseRecordDate } from '../../utils/exportDateRange';
+import { formatDateDisplay } from '../../utils/dateDisplay';
 
 /**
  * @param {Array} reports - full aggregated report list
@@ -18,9 +19,5 @@ export function formatReportDateForDisplay(isoDate) {
   if (!isoDate) return '';
   const d = parseRecordDate(isoDate);
   if (!d) return isoDate;
-  return d.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatDateDisplay(d);
 }

@@ -50,7 +50,7 @@ const ConsultationCard = ({ consultation, onStart, onReject }) => {
                             <div className="flex items-center gap-2 text-[13px] font-bold text-[#475569]">
                                 <User size={16} className="text-brand-start" />
                                 <span className="opacity-70">Doctor:</span>
-                                <span className="text-[#1E293B]">{doctorName}</span>
+                                <span className="text-[#1E293B]">{(doctorName || '').trim() || '—'}</span>
                             </div>
                             <div className="flex items-center gap-2 text-[13px] font-bold text-[#475569]">
                                 <Calendar size={16} className="text-brand-start" />

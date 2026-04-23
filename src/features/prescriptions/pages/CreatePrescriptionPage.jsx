@@ -7,12 +7,12 @@ import {
 } from 'lucide-react';
 import { getPatientById } from '../../patients/mockPatientStore';
 import { addPrescription } from '../mockPrescriptionStore';
-import { addFollowUp } from '../../follow-ups/mockFollowUpStore';
+import { addFollowUp, updateFollowUp } from '../../follow-ups/mockFollowUpStore';
 
 const CreatePrescriptionPage = () => {
     const navigate = useNavigate();
     const location = useLocation();
-    const { patientId, appointmentId } = location.state || {};
+    const { patientId, appointmentId, followUpId } = location.state || {};
 
     const [selectedPatient, setSelectedPatient] = useState(null);
     const [diagnosis, setDiagnosis] = useState('');
@@ -85,6 +85,11 @@ const CreatePrescriptionPage = () => {
         // Save Prescription
         addPrescription(prescriptionData);
 
+        // Follow-up appointment completes only after prescription is saved.
+        if (followUpId) {
+            updateFollowUp(followUpId, { status: 'Completed' });
+        }
+
         // If follow-up date set, also create a follow-up record
         if (followUpDate) {
             addFollowUp({
@@ -96,7 +101,8 @@ const CreatePrescriptionPage = () => {
                 followUpDate,
                 time: '10:00 AM', // Default
                 reason: 'Routine Follow-up',
-                notes: 'Created via Prescription'
+                notes: 'Created via Prescription',
+                status: 'Scheduled'
             });
         }
 

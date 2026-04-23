@@ -1,17 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
     ArrowLeft, Calendar, User, Activity, Folder,
     CheckCircle2, Plus, Info, Search, HeartPulse,
-    Thermometer, Droplet, UserCheck, ShieldCheck,
+    Thermometer, TestTube, UserCheck, ShieldCheck,
     FileText, X, AlertCircle, Phone, Mail, MapPin,
     Stethoscope, Clock, Zap, Upload, Camera, Trash2, Weight,
-    Check, ChevronLeft, ChevronRight, Video, UserPlus,
+    Check, ChevronLeft, ChevronRight, ChevronDown, Video, UserPlus,
     Stethoscope as DoctorIcon, User as PatientIcon
 } from 'lucide-react';
 import { addPatient, buildReportsFromUploadedDocuments } from './mockPatientStore';
 
-const DOCTOR_DIRECTORY = [
+export const DOCTOR_DIRECTORY = [
     { id: 'DR-001', name: 'Dr. Priya Kapoor', specialization: 'Neurologist', department: 'Neurology' },
     { id: 'DR-002', name: 'Dr. Rahul Mehta', specialization: 'General Physician', department: 'General Medicine' },
     { id: 'DR-003', name: 'Dr. Sarah Wilson', specialization: 'Cardiologist', department: 'Cardiology' },
@@ -322,9 +322,46 @@ export const StepCard = ({ children, title, icon }) => (
 // --- Refined Steps to consistently use Card wrapper as per screenshot ---
 
 export const AppointmentStep = ({ data, update, doctorSearch, setDoctorSearch, filteredDoctors }) => {
+    const [doctorListOpen, setDoctorListOpen] = useState(false);
+    const doctorComboRef = useRef(null);
+    const doctorInputRef = useRef(null);
+
     const doctorOptions = Array.isArray(filteredDoctors) && filteredDoctors.length
         ? filteredDoctors
         : DOCTOR_DIRECTORY;
+
+    useEffect(() => {
+        const handlePointerDown = (e) => {
+            if (doctorComboRef.current && !doctorComboRef.current.contains(e.target)) {
+                setDoctorListOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handlePointerDown);
+        return () => document.removeEventListener('mousedown', handlePointerDown);
+    }, []);
+
+    const selectDoctor = (doctor) => {
+        update('doctorId', doctor.id);
+        update('doctorName', doctor.name);
+        update('doctorSpeciality', doctor.specialization);
+        update('department', doctor.department || data.department);
+        setDoctorSearch(doctor.name);
+        setDoctorListOpen(false);
+    };
+
+    const onDoctorInputChange = (e) => {
+        const val = e.target.value;
+        setDoctorSearch(val);
+        setDoctorListOpen(true);
+        const selectedDoctor = DOCTOR_DIRECTORY.find((d) => d.name.toLowerCase() === val.trim().toLowerCase());
+        if (selectedDoctor) {
+            update('doctorId', selectedDoctor.id);
+            update('doctorName', selectedDoctor.name);
+            update('doctorSpeciality', selectedDoctor.specialization);
+            update('department', selectedDoctor.department || data.department);
+        }
+    };
+
     const timeSlots = [
         '09:00 AM', '09:15 AM', '09:30 AM', '09:45 AM', '10:00 AM', '10:15 AM', '10:30 AM', '10:45 AM', '11:00 AM', '11:15 AM', '11:30 AM', '11:45 AM', '12:00 PM',
         '02:00 PM', '02:15 PM', '02:30 PM', '02:45 PM', '03:00 PM', '03:15 PM', '03:30 PM', '03:45 PM', '04:00 PM', '04:15 PM', '04:30 PM', '04:45 PM', '05:00 PM'
@@ -381,29 +418,60 @@ export const AppointmentStep = ({ data, update, doctorSearch, setDoctorSearch, f
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 lg:gap-x-10 gap-y-5 sm:gap-y-6">
                         <div className="space-y-3">
                             <label className="text-[10px] font-bold text-[#64748B] uppercase tracking-[0.1em]">DOCTOR NAME *</label>
-                            <input
-                                type="text"
-                                value={doctorSearch}
-                                onChange={(e) => {
-                                    const val = e.target.value;
-                                    setDoctorSearch(val);
-                                    const selectedDoctor = DOCTOR_DIRECTORY.find((d) => d.name.toLowerCase() === val.trim().toLowerCase());
-                                    if (selectedDoctor) {
-                                        update('doctorId', selectedDoctor.id);
-                                        update('doctorName', selectedDoctor.name);
-                                        update('doctorSpeciality', selectedDoctor.specialization);
-                                        update('department', selectedDoctor.department || data.department);
-                                    }
-                                }}
-                                list="doctor-directory-options"
-                                placeholder="Search or select doctor..."
-                                className="w-full bg-[#F8FAFC] border border-[#D1D9E0] rounded-xl py-4 px-6 text-sm font-bold text-[#1E293B] outline-none transition-all focus:border-[#104E5B]"
-                            />
-                            <datalist id="doctor-directory-options">
-                                {doctorOptions.map((doctor) => (
-                                    <option key={doctor.id} value={doctor.name} />
-                                ))}
-                            </datalist>
+                            <div className="relative" ref={doctorComboRef}>
+                                <div className="relative flex items-stretch">
+                                    <input
+                                        ref={doctorInputRef}
+                                        type="text"
+                                        role="combobox"
+                                        aria-expanded={doctorListOpen}
+                                        aria-autocomplete="list"
+                                        value={doctorSearch}
+                                        onChange={onDoctorInputChange}
+                                        onFocus={() => setDoctorListOpen(true)}
+                                        onClick={() => setDoctorListOpen(true)}
+                                        placeholder="Search or select doctor..."
+                                        className="w-full bg-[#F8FAFC] border border-[#D1D9E0] rounded-xl py-4 pl-6 pr-12 text-sm font-bold text-[#1E293B] outline-none transition-all focus:border-[#104E5B]"
+                                    />
+                                    <button
+                                        type="button"
+                                        tabIndex={-1}
+                                        aria-label={doctorListOpen ? 'Close doctor list' : 'Open doctor list'}
+                                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#64748B] hover:bg-slate-200/60 hover:text-[#1a6b8a] transition-colors"
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => {
+                                            setDoctorListOpen((o) => !o);
+                                            doctorInputRef.current?.focus();
+                                        }}
+                                    >
+                                        <ChevronDown size={18} className={`transition-transform ${doctorListOpen ? 'rotate-180' : ''}`} />
+                                    </button>
+                                </div>
+                                {doctorListOpen && (
+                                    <ul
+                                        role="listbox"
+                                        className="absolute z-50 left-0 right-0 top-full mt-1 max-h-56 overflow-y-auto bg-white border border-[#D1D9E0] rounded-xl shadow-lg py-1"
+                                    >
+                                        {doctorOptions.length === 0 ? (
+                                            <li className="px-4 py-3 text-sm font-bold text-[#94A3B8]">No doctors match your search</li>
+                                        ) : (
+                                            doctorOptions.map((doctor) => (
+                                                <li key={doctor.id} role="option">
+                                                    <button
+                                                        type="button"
+                                                        className="w-full text-left px-4 py-2.5 hover:bg-[#F8FAFC] transition-colors"
+                                                        onMouseDown={(e) => e.preventDefault()}
+                                                        onClick={() => selectDoctor(doctor)}
+                                                    >
+                                                        <div className="text-sm font-bold text-[#1E293B]">{doctor.name}</div>
+                                                        <div className="text-[11px] font-bold text-[#64748B] mt-0.5">{doctor.specialization} · {doctor.department}</div>
+                                                    </button>
+                                                </li>
+                                            ))
+                                        )}
+                                    </ul>
+                                )}
+                            </div>
                         </div>
                         <div className="space-y-3">
                             <label className="text-[10px] font-bold text-[#64748B] uppercase tracking-[0.1em]">SPECIALIZATION</label>
@@ -511,7 +579,7 @@ export const HealthInfoStep = ({ data, update }) => (
                     <input type="text" value={data.bp} onChange={(e) => update('bp', e.target.value)} placeholder="120/80" className="w-full text-center bg-transparent font-bold text-[#1a6b8a] text-lg outline-none border-b-2 border-[#D1D9E0] focus:border-[#1a6b8a]" />
                 </div>
                 <div className="space-y-4 text-center">
-                    <Droplet size={18} className="mx-auto text-blue-500 mb-1" />
+                    <TestTube size={18} className="mx-auto text-blue-500 mb-1" />
                     <label className="text-[10px] font-bold text-[#64748B] uppercase tracking-widest block">SUGAR</label>
                     <input type="text" value={data.sugar} onChange={(e) => update('sugar', e.target.value)} placeholder="100" className="w-full text-center bg-transparent font-bold text-[#1a6b8a] text-lg outline-none border-b-2 border-[#D1D9E0] focus:border-[#1a6b8a]" />
                 </div>
@@ -571,7 +639,6 @@ export const DocumentsStep = ({ data, update }) => {
 
     return (
         <StepCard title="UPLOAD DOCUMENTS" icon={<Folder size={18} />}>
-            <p className="text-[#64748B] text-sm mb-12 font-medium italic font-bold">Upload any relevant documents for this patient. All documents are encrypted and kept optional for now.</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {docTypes.map((doc) => {
                     const selectedFile = data.documents?.[doc.key];
@@ -623,12 +690,9 @@ export const DocumentsStep = ({ data, update }) => {
     );
 };
 
-export const ConfirmStep = ({ data }) => (
+export const ConfirmStep = ({ data, submitAction = 'finalize' }) => (
     <StepCard title="FINAL REGISTRATION REVIEW" icon={<CheckCircle2 size={18} />}>
         <div className="text-center py-2 flex flex-col items-center">
-            <p className="text-xs font-bold text-[#64748B] mb-3 max-w-lg mx-auto">
-                Preview — check everything below. Nothing is saved until you click the finalize button at the bottom.
-            </p>
             <div className="w-15 h-15 bg-[#E8F5F3] text-[#00897B] rounded-full flex items-center justify-center border border-[#B2DFDB] mb-5 shadow-xl shadow-teal-900/5 animate-pulse">
                 <Check size={40} strokeWidth={2} />
             </div>
@@ -667,7 +731,7 @@ export const ConfirmStep = ({ data }) => (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-y-4 gap-x-12">
                         <div className="flex justify-between border-b border-slate-50 pb-2">
                             <span className="text-sm font-semibold text-slate-500">Specialization</span>
-                            <span className="text-sm font-bold text-[#1a6b8a]">{data.doctorSpeciality || 'Not selected'}</span>
+                            <span className="text-sm font-bold text-[#1a6b8a]">{(data.doctorSpeciality || '').trim() || '—'}</span>
                         </div>
                         <div className="flex justify-between border-b border-slate-50 pb-2">
                             <span className="text-sm font-semibold text-slate-500">Priority Level</span>
@@ -679,7 +743,7 @@ export const ConfirmStep = ({ data }) => (
                         </div>
                         <div className="flex justify-between border-b border-slate-50 pb-2">
                             <span className="text-sm font-semibold text-slate-500">Doctor In-Charge</span>
-                            <span className="text-sm font-bold text-slate-800">{data.doctorName || 'General Staff'}</span>
+                            <span className="text-sm font-bold text-slate-800">{(data.doctorName || '').trim() || '—'}</span>
                         </div>
                     </div>
                 </div>
@@ -702,31 +766,27 @@ export const ConfirmStep = ({ data }) => (
                     </div>
                 </div>
 
-                {/* Section 4: Address & Symptoms */}
-                <div className="p-6 border-b border-slate-100">
-                    <div className="space-y-6">
-                        <div>
-                            <p className="text-sm font-semibold text-slate-500 mb-1">Symptoms</p>
-                            <p className="text-sm font-medium text-slate-800 leading-relaxed italic border-l-4 border-slate-200 pl-4 py-1">
-                                "{data.symptoms || 'General registration for consultation.'}"
-                            </p>
-                        </div>
-                    </div>
+                {/* Section 4: Symptoms (same section chrome as Health Vitals) */}
+                <div className="p-6 border-b border-slate-100 bg-slate-50/30">
+                    <h3 className="text-lg font-bold text-slate-800 mb-4 border-l-4 border-[#1a6b8a] pl-3">Symptoms</h3>
+                    <p className="text-sm font-medium text-slate-800 leading-relaxed">
+                        {data.symptoms?.trim() ? data.symptoms : 'Not provided.'}
+                    </p>
                 </div>
 
-                {/* Section 5: Documents */}
-                <div className="p-6">
-                    <p className="text-sm font-semibold text-slate-500 mb-3">Uploaded Documents</p>
+                {/* Section 5: Documents (same section chrome as Health Vitals / Symptoms) */}
+                <div className="p-6 bg-slate-50/30">
+                    <h3 className="text-lg font-bold text-slate-800 mb-4 border-l-4 border-[#1a6b8a] pl-3">Uploaded Documents</h3>
                     <div className="flex flex-wrap gap-2">
                         {Object.keys(data.documents || {}).length > 0 ? (
                             Object.entries(data.documents).map(([key, file]) => (
-                                <div key={key} className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-md border border-slate-200 text-xs font-bold text-slate-600">
+                                <div key={key} className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 shadow-sm">
                                     <FileText size={14} className="text-slate-400" />
                                     {file.name}
                                 </div>
                             ))
                         ) : (
-                            <p className="text-xs font-medium text-slate-400">No documents attached.</p>
+                            <p className="text-sm font-medium text-slate-800 leading-relaxed">No documents attached.</p>
                         )}
                     </div>
                 </div>

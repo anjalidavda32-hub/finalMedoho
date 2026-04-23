@@ -30,7 +30,7 @@ export const getConsultationList = () => {
                 reportHistory: p.reports || [],
                 referralHistory: p.referrals || []
             },
-            doctorName: p.doctorName || 'General Staff',
+            doctorName: (p.doctorName || '').trim() || '',
             date: p.appointmentDate || p.joinDate,
             timeSlot: p.appointmentTime || 'N/A',
             reason: p.symptoms || 'N/A',

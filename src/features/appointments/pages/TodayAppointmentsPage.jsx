@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
     Calendar, Clock, User, CheckCircle2,
@@ -9,6 +9,44 @@ import ExcelJS from 'exceljs';
 import { getPatientList, normalizeConsultationType } from '../../patients/mockPatientStore';
 import { getFollowUpList } from '../../follow-ups/mockFollowUpStore';
 import { isDateInExportRange } from '../../../utils/exportDateRange';
+import { formatDateDisplay } from '../../../utils/dateDisplay';
+
+function formatRegisterStyleDate(value) {
+    return formatDateDisplay(value) || '—';
+}
+
+function toYmdLocal(d = new Date()) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+/** Compare appointmentDate to calendar day (ISO YYYY-MM-DD prefix). */
+function appointmentDateYmd(value) {
+    if (value == null || value === '') return null;
+    const m = String(value).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : null;
+}
+
+function labelForDateSection(ymd) {
+    if (ymd == null || ymd === '__none__') return 'No appointment date';
+    return formatDateDisplay(ymd);
+}
+
+/** Earlier times first within the same day (e.g. 9:00 AM before 2:00 PM). */
+function parseTimeToMinutes(value) {
+    if (value == null || value === '') return 0;
+    const s = String(value).trim();
+    const m = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+    if (!m) return 0;
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const ap = m[3].toUpperCase();
+    if (ap === 'PM' && h !== 12) h += 12;
+    if (ap === 'AM' && h === 12) h = 0;
+    return h * 60 + min;
+}
 
 const TodayAppointmentsPage = () => {
     const navigate = useNavigate();
@@ -36,18 +74,31 @@ const TodayAppointmentsPage = () => {
 
         const followUpAppointments = (Array.isArray(followUps) ? followUps : []).map((fu) => {
             const patient = patientById.get(fu.patientId) || {};
+            const rawFollowUpStatus = String(fu.status || 'Scheduled').trim();
+            const normalizedStatusKey = rawFollowUpStatus.toLowerCase();
+            const normalizedStatus =
+                normalizedStatusKey === 'completed'
+                    ? 'Completed'
+                    : normalizedStatusKey === 'rejected'
+                        ? 'Rejected'
+                        : normalizedStatusKey === 'rescheduled'
+                            ? 'Rescheduled'
+                            : normalizedStatusKey === 'in-progress' || normalizedStatusKey === 'ongoing'
+                                ? 'In-Progress'
+                                : 'Scheduled';
             return {
                 ...patient,
                 appointmentRowId: `FU-APPT-${fu.id}`,
+                followUpId: fu.id,
                 id: fu.patientId || patient.id || fu.id,
                 patientId: fu.patientId || patient.id || '',
                 name: fu.patientName || patient.name || 'Unknown Patient',
                 appointmentDate: fu.followUpDate || patient.appointmentDate || '',
                 appointmentTime: fu.time || patient.appointmentTime || '10:00 AM',
-                appointmentStatus: fu.status === 'Completed' ? 'Completed' : 'Scheduled',
+                appointmentStatus: normalizedStatus,
                 consultationType: normalizeConsultationType(patient.consultationType || 'In Person'),
                 department: patient.department || 'General Medicine',
-                doctorName: fu.doctorName || patient.doctorName || 'Dr. Assigned',
+                doctorName: (fu.doctorName || patient.doctorName || '').trim() || '—',
                 doctorSpeciality: patient.doctorSpeciality || patient.department || 'General Medicine',
                 appointmentType: 'Follow-up',
                 reason: fu.reason || ''
@@ -67,23 +118,93 @@ const TodayAppointmentsPage = () => {
         }
     }, [location.pathname]);
 
+    useEffect(() => {
+        const onPatientsChanged = () => {
+            try {
+                loadAppointments();
+            } catch (err) {
+                console.error("Error loading appointments:", err);
+            }
+        };
+        const onFollowUpsChanged = () => {
+            try {
+                loadAppointments();
+            } catch (err) {
+                console.error("Error loading appointments:", err);
+            }
+        };
+        window.addEventListener('medoho-patients-changed', onPatientsChanged);
+        window.addEventListener('medoho-followups-changed', onFollowUpsChanged);
+        return () => {
+            window.removeEventListener('medoho-patients-changed', onPatientsChanged);
+            window.removeEventListener('medoho-followups-changed', onFollowUpsChanged);
+        };
+    }, []);
 
-    const filteredAppointments = appointments.filter(app => {
-        if (!app) return false;
-        const name = (app.name || "").toLowerCase();
-        const id = (app.id || "").toLowerCase();
-        const search = searchTerm.toLowerCase();
+    const { todayTotal, todayScheduled, todayCompleted } = useMemo(() => {
+        const ymd = toYmdLocal();
+        const rows = appointments.filter((a) => appointmentDateYmd(a?.appointmentDate) === ymd);
+        return {
+            todayTotal: rows.length,
+            todayScheduled: rows.filter((a) => a.appointmentStatus === 'Scheduled' || !a.appointmentStatus).length,
+            todayCompleted: rows.filter((a) => a.appointmentStatus === 'Completed').length,
+        };
+    }, [appointments]);
 
-        const matchesSearch = name.includes(search) || id.includes(search);
-        const matchesStatus = filterStatus === 'All' || (app.appointmentStatus === filterStatus);
-        const mode = normalizeConsultationType(app.consultationType);
-        const matchesMode = filterMode === 'All' || 
-                            (filterMode === 'Video' && mode === 'Video Consultation') || 
-                            (filterMode === 'In Clinic' && mode !== 'Video Consultation');
-        const matchesDate = !filterDate || app.appointmentDate === filterDate;
+    const filteredAppointments = useMemo(() => {
+        return appointments.filter((app) => {
+            if (!app) return false;
+            const name = (app.name || '').toLowerCase();
+            const id = (app.id || '').toLowerCase();
+            const search = searchTerm.toLowerCase();
 
-        return matchesSearch && matchesStatus && matchesMode && matchesDate;
-    });
+            const matchesSearch = name.includes(search) || id.includes(search);
+            const matchesStatus = filterStatus === 'All' || app.appointmentStatus === filterStatus;
+            const mode = normalizeConsultationType(app.consultationType);
+            const matchesMode =
+                filterMode === 'All' ||
+                (filterMode === 'Video' && mode === 'Video Consultation') ||
+                (filterMode === 'In Clinic' && mode !== 'Video Consultation');
+            const matchesDate = !filterDate || app.appointmentDate === filterDate;
+
+            return matchesSearch && matchesStatus && matchesMode && matchesDate;
+        });
+    }, [appointments, searchTerm, filterStatus, filterMode, filterDate]);
+
+    /** Newest date first; within a day, earlier time first; unscheduled last. */
+    const groupedAppointments = useMemo(() => {
+        const list = [...filteredAppointments];
+        list.sort((a, b) => {
+            const ay = appointmentDateYmd(a?.appointmentDate);
+            const by = appointmentDateYmd(b?.appointmentDate);
+            const aMiss = ay == null;
+            const bMiss = by == null;
+            if (aMiss && bMiss) {
+                const k = (a.appointmentRowId || a.id || '').localeCompare(b.appointmentRowId || b.id || '');
+                return k;
+            }
+            if (aMiss) return 1;
+            if (bMiss) return -1;
+            const d = new Date(`${by}T12:00:00`).getTime() - new Date(`${ay}T12:00:00`).getTime();
+            if (d !== 0) return d;
+            const t = parseTimeToMinutes(a.appointmentTime) - parseTimeToMinutes(b.appointmentTime);
+            if (t !== 0) return t;
+            return (a.name || '').localeCompare(b.name || '');
+        });
+
+        const out = [];
+        let lastKey = null;
+        for (const app of list) {
+            const ymd = appointmentDateYmd(app?.appointmentDate);
+            const key = ymd == null ? '__none__' : ymd;
+            if (key !== lastKey) {
+                lastKey = key;
+                out.push({ type: 'dateHeader', key, label: labelForDateSection(ymd ?? '__none__') });
+            }
+            out.push({ type: 'row', app });
+        }
+        return out;
+    }, [filteredAppointments]);
 
     const exportToExcel = async () => {
         const workbook = new ExcelJS.Workbook();
@@ -121,7 +242,7 @@ const TodayAppointmentsPage = () => {
                 age: row?.age ?? '',
                 gender: row?.gender ?? '',
                 department: row?.department ?? '',
-                appointmentDate: row?.appointmentDate ?? '',
+                appointmentDate: formatDateDisplay(row?.appointmentDate),
                 appointmentTime: row?.appointmentTime ?? '',
                 appointmentStatus: row?.appointmentStatus ?? 'Scheduled',
                 visitCount: visits,
@@ -156,13 +277,27 @@ const TodayAppointmentsPage = () => {
         const patientId = appointment?.patientId || appointment?.id;
         if (!patientId) return;
 
+        if (appointment?.appointmentType === 'Follow-up') {
+            navigate(`/patients/view/${patientId}`, {
+                state: {
+                    appointmentDate: appointment?.appointmentDate || '',
+                    followUpId: appointment?.followUpId || ''
+                }
+            });
+            return;
+        }
+
         const consultationMode = normalizeConsultationType(appointment?.consultationType);
         if (consultationMode === 'Video Consultation') {
             navigate(`/video-consultation/room/${patientId}`);
             return;
         }
 
-        navigate(`/patients/view/${patientId}`);
+        navigate(`/patients/view/${patientId}`, {
+            state: {
+                appointmentDate: appointment?.appointmentDate || ''
+            }
+        });
     };
 
     if (error) {
@@ -176,11 +311,11 @@ const TodayAppointmentsPage = () => {
     }
 
     return (
-        <div className="min-h-screen bg-[#F8FAFC] p-8 lg:p-10 overflow-y-auto">
+        <div className="min-h-screen bg-[#F8FAFC] p-5 sm:p-6 lg:p-8 overflow-y-auto">
             <div className="max-w-[1440px] mx-auto">
 
                 {/* Header */}
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-10">
+                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 md:gap-5 mb-6 lg:mb-8">
                     <div>
                         <div className="flex items-center gap-2 mb-2">
                             <span className="px-3 py-1 bg-brand-start/10 text-brand-start rounded-full text-[10px] font-black uppercase tracking-widest">
@@ -222,20 +357,16 @@ const TodayAppointmentsPage = () => {
 
                             <div className="grid grid-cols-3 bg-white p-1.5 rounded-xl border border-[#E2E8F0] shadow-sm w-full min-w-0">
                                 <div className="px-2 sm:px-3 py-1.5 text-center border-r border-slate-100 min-w-0">
-                                    <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Total</p>
-                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">{appointments.length}</p>
+                                    <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Today</p>
+                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">{todayTotal}</p>
                                 </div>
                                 <div className="px-2 sm:px-3 py-1.5 text-center border-r border-slate-100 min-w-0">
-                                    <p className="text-[10px] font-black text-amber-500 uppercase tracking-widest">Waiting</p>
-                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">
-                                        {appointments.filter(a => a.appointmentStatus === 'Scheduled' || !a.appointmentStatus).length}
-                                    </p>
+                                    <p className="text-[10px] font-black text-amber-500 uppercase tracking-widest">Scheduled</p>
+                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">{todayScheduled}</p>
                                 </div>
                                 <div className="px-2 sm:px-3 py-1.5 text-center min-w-0">
-                                    <p className="text-[10px] font-black text-emerald-500 uppercase tracking-widest">Ongoing</p>
-                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">
-                                        {appointments.filter(a => a.appointmentStatus === 'In-Progress').length}
-                                    </p>
+                                    <p className="text-[10px] font-black text-slate-600 uppercase tracking-widest">Completed</p>
+                                    <p className="text-base sm:text-lg font-black text-[#1E293B]">{todayCompleted}</p>
                                 </div>
                             </div>
                         </div>
@@ -243,7 +374,7 @@ const TodayAppointmentsPage = () => {
                 </div>
 
                 {/* Filters Row */}
-                <div className="flex flex-col md:flex-row gap-4 mb-8">
+                <div className="flex flex-col md:flex-row gap-3 mb-5 lg:mb-6">
                     <div className="relative flex-1 group">
                         <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] group-focus-within:text-brand-start transition-colors" size={18} />
                         <input
@@ -274,7 +405,7 @@ const TodayAppointmentsPage = () => {
                         </select>
                         <div
                             className="flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-2xl px-4 py-3.5 shadow-sm hover:bg-slate-50 transition-all text-[#64748B]"
-                            title={filterDate ? `Filtered: ${filterDate}` : 'Filter by date'}
+                            title={filterDate ? `Filtered: ${formatDateDisplay(filterDate)}` : 'Filter by date'}
                         >
                             <input
                                 type="date"
@@ -294,8 +425,8 @@ const TodayAppointmentsPage = () => {
                     </div>
                 </div>
 
-                {/* Appointments List */}
-                <div className="space-y-4">
+                {/* Appointments List — sorted by date (newest first), grouped by day */}
+                <div className="space-y-3">
                     {filteredAppointments.length === 0 ? (
                         <div className="bg-white border border-[#E2E8F0] rounded-[32px] p-20 text-center shadow-sm">
                             <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -305,17 +436,33 @@ const TodayAppointmentsPage = () => {
                             <p className="text-[#64748B] font-medium">There are no matching patients in the database yet.</p>
                         </div>
                     ) : (
-                        filteredAppointments.map((app) => (
-                            <div key={app.appointmentRowId || app.id} className="bg-white border border-[#E2E8F0] rounded-[28px] p-6 lg:p-8 shadow-sm hover:shadow-md transition-all group relative overflow-hidden">
+                        groupedAppointments.map((row, rowIdx) => {
+                            if (row.type === 'dateHeader') {
+                                return (
+                                    <div
+                                        key={`appt-date-${row.key}-${rowIdx}`}
+                                        className="flex items-center gap-2 px-1 pt-2 pb-0.5"
+                                    >
+                                        <Calendar size={16} className="text-brand-start shrink-0" />
+                                        <h2 className="text-sm sm:text-base font-black text-[#1E293B] tracking-tight whitespace-nowrap">
+                                            {row.label}
+                                        </h2>
+                                        <div className="flex-1 h-px bg-slate-200/90 min-w-0" />
+                                    </div>
+                                );
+                            }
+                            const app = row.app;
+                            return (
+                        <div key={app.appointmentRowId || app.id} className="bg-white border border-[#E2E8F0] rounded-[24px] p-4 sm:p-5 shadow-sm hover:shadow-md transition-all group relative overflow-hidden">
                                 {app.appointmentStatus === 'In-Progress' && (
                                     <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-brand-start animate-pulse" />
                                 )}
 
-                                <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-6 lg:gap-8">
+                                <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 lg:gap-5">
 
                                     {/* Patient Info */}
-                                    <div className="flex items-center gap-5 w-full lg:flex-1 lg:min-w-0">
-                                        <div className="w-16 h-16 rounded-2xl bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-xl shadow-inner shrink-0">
+                                    <div className="flex items-center gap-3 sm:gap-4 w-full lg:flex-1 lg:min-w-0">
+                                        <div className="w-14 h-14 rounded-2xl bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-lg shadow-inner shrink-0">
                                             {(app.name || "P").substring(0, 2).toUpperCase()}
                                         </div>
                                         <div>
@@ -324,7 +471,10 @@ const TodayAppointmentsPage = () => {
                                                 <span className={`px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest border 
                                                     ${app.appointmentStatus === 'Scheduled' || !app.appointmentStatus ? 'bg-amber-50 border-amber-100 text-amber-600' :
                                                         app.appointmentStatus === 'In-Progress' ? 'bg-emerald-50 border-emerald-100 text-emerald-600' :
-                                                            'bg-slate-50 border-slate-100 text-slate-500'}`}>
+                                                            app.appointmentStatus === 'Completed' ? 'bg-teal-50 border-teal-100 text-teal-700' :
+                                                                app.appointmentStatus === 'Rejected' ? 'bg-rose-50 border-rose-100 text-rose-600' :
+                                                                    app.appointmentStatus === 'Rescheduled' ? 'bg-sky-50 border-sky-100 text-sky-700' :
+                                                                        'bg-slate-50 border-slate-100 text-slate-500'}`}>
                                                     {app.appointmentStatus || 'Scheduled'}
                                                 </span>
                                             </div>
@@ -340,34 +490,40 @@ const TodayAppointmentsPage = () => {
                                         </div>
                                     </div>
 
-                                    {/* Timing Info */}
-                                    <div className="w-full lg:flex-none lg:w-[360px] xl:w-[400px] px-4 sm:px-5 py-4 bg-slate-50 rounded-2xl border border-slate-100">
-                                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-4">
+                                    {/* Timing: register-style date (small) + time; Consultation Mode — original 2-col layout */}
+                                    <div className="w-full lg:flex-none lg:w-[340px] xl:w-[380px] px-3 py-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
                                             <div className="min-w-0">
-                                            <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-1">Timing</p>
-                                            <div className="flex items-center gap-2 text-[#1E293B] font-black">
-                                                <Clock size={16} className="text-brand-start" />
-                                                {app.appointmentTime || 'As scheduled'}
+                                                <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-0.5">Timing</p>
+                                                <div className="space-y-0.5">
+                                                    <div className="flex items-center gap-1.5 min-w-0 text-xs font-bold text-[#1E293B]">
+                                                        <Calendar size={12} className="text-[#64748B] shrink-0" />
+                                                        <span className="truncate tabular-nums">{formatRegisterStyleDate(app.appointmentDate)}</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5 text-sm text-[#1E293B] font-black min-w-0">
+                                                        <Clock size={15} className="text-brand-start shrink-0" />
+                                                        <span className="truncate">{app.appointmentTime || 'As scheduled'}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="hidden sm:block h-9 w-px bg-slate-200 shrink-0" />
+                                            <div className="min-w-0">
+                                                <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-0.5">Consultation Mode</p>
+                                                <div className="flex items-center gap-1.5 text-sm font-black text-[#1E293B]">
+                                                    {app.consultationType === 'Video Consultation' ? (
+                                                        <><Video size={14} className="text-[#2ab5b5] shrink-0" /> Video</>
+                                                    ) : (
+                                                        <><MapPin size={14} className="text-brand-start shrink-0" /> In Clinic</>
+                                                    )}
+                                                </div>
                                             </div>
                                         </div>
-                                            <div className="hidden sm:block h-10 w-[1px] bg-slate-200" />
-                                            <div className="min-w-0">
-                                            <p className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest mb-1">Consultation Mode</p>
-                                            <div className="flex items-center gap-2 text-sm font-black text-[#1E293B]">
-                                                {app.consultationType === 'Video Consultation' ? (
-                                                    <><Video size={14} className="text-[#2ab5b5]" /> Video</>
-                                                ) : (
-                                                    <><MapPin size={14} className="text-brand-start" /> In Clinic</>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
                                     </div>
 
                                     {/* Actions */}
-                                    <div className="flex items-center gap-3 w-full lg:w-auto lg:self-center">
+                                    <div className="flex items-center gap-2 w-full lg:w-auto lg:self-center">
                                         <button
-                                            className="flex-1 lg:flex-none px-8 py-3.5 bg-brand-gradient text-white rounded-xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 hover:scale-[1.03] active:scale-95 transition-all shadow-lg shadow-brand-start/25"
+                                            className="flex-1 lg:flex-none px-5 py-2.5 bg-brand-gradient text-white rounded-xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-1.5 hover:scale-[1.03] active:scale-95 transition-all shadow-lg shadow-brand-start/25"
                                             onClick={() => handleViewAppointment(app)}
                                         >
                                             <FileText size={14} /> View
@@ -375,8 +531,9 @@ const TodayAppointmentsPage = () => {
                                     </div>
 
                                 </div>
-                            </div>
-                        ))
+                        </div>
+                            );
+                        })
                     )}
                 </div>
 

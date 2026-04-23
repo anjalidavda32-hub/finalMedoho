@@ -1,17 +1,18 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import {
-    ArrowLeft, User, Phone, Mail, FileText, Activity, Thermometer,
-    Droplet, Calendar, HeartPulse, Edit, Zap, Ruler, Beaker,
+    ArrowLeft, User, UserPlus, Phone, Mail, FileText, Activity, Thermometer,
+    Calendar, HeartPulse, Edit, Zap, Ruler, TestTube,
     FileSearch, ReceiptText, ClipboardList, Plus, Trash2, Camera,
     Upload, X, Check, ChevronDown, ChevronUp,     Download, Loader2,
     Share2, Stethoscope, Search, Clock, ArrowRight, ExternalLink,
     Info, Video, MapPin, Building2, CreditCard, Smartphone,
-    LayoutGrid, Wallet,
+    LayoutGrid, Wallet, Banknote,
     Weight
 } from 'lucide-react';
 import { getPatientById, updatePatient, getPatientList, readReportFilePreview } from './mockPatientStore';
 import { addPrescriptionFromPatientProfile } from '../prescriptions/mockPrescriptionStore';
+import { getFollowUpList, updateFollowUp } from '../follow-ups/mockFollowUpStore';
 import { createReferralFromPatientProfile, createReferral } from '../referrals/mockReferralsStore';
 import { addInvoice } from '../billing/mockBillingStore';
 import { getOrganizationProfile } from '../kyc/mockKycStore';
@@ -26,6 +27,14 @@ function readHospitalProfileLocal() {
         return null;
     }
 }
+
+/** Name on a prescription/invoice line: value on the record, else patient's doctor, else em dash (no placeholder labels). */
+const formatAttendingDoctorName = (recordDoctorName, patientDoctorName) => {
+    const a = (recordDoctorName ?? '').trim();
+    if (a) return a;
+    const b = (patientDoctorName ?? '').trim();
+    return b || '—';
+};
 
 /** Letterhead for print/PDF — onboarding `hospitalProfile` first, else Organization profile */
 function buildHospitalLetterhead() {
@@ -89,7 +98,7 @@ const billToBillingInvoice = (patient, bill) => {
         date: bill?.date || new Date().toISOString().split('T')[0],
         amount: Number(bill?.total) || fees.reduce((s, f) => s + (Number(f.a) || 0), 0),
         status: String(bill?.status || '').toLowerCase() === 'paid' ? 'paid' : 'pending',
-        docName: bill?.doctorName || patient?.doctorName || 'Dr. Assigned',
+        docName: formatAttendingDoctorName(bill?.doctorName, patient?.doctorName),
         hospName: bill?.hospitalName || patient?.hospitalName || 'Medoho Health Clinic',
         hospAddr: bill?.address || bill?.hospitalAddress || patient?.hospitalAddress || '—',
         patientAddr: bill?.patientAddress || patient?.address || '—',
@@ -236,6 +245,21 @@ const PatientProfilePage = () => {
 
     const { id } = useParams();
     const navigate = useNavigate();
+    const location = useLocation();
+    const appointmentDateFromNav = location?.state?.appointmentDate || '';
+    const followUpIdFromNav = location?.state?.followUpId || '';
+    const resolveFollowUpIdForCompletion = () => {
+        if (followUpIdFromNav) return followUpIdFromNav;
+        if (!patient?.id || !appointmentDateFromNav) return '';
+        const followUps = getFollowUpList();
+        const match = followUps.find((fu) => {
+            if (!fu || fu.patientId !== patient.id) return false;
+            if (fu.followUpDate !== appointmentDateFromNav) return false;
+            const status = String(fu.status || '').trim().toLowerCase();
+            return status !== 'completed' && status !== 'rejected';
+        });
+        return match?.id || '';
+    };
     const [patient, setPatient] = useState(null);
     const [activeSection, setActiveSection] = useState('reports');
     const [showFullReport, setShowFullReport] = useState(false);
@@ -324,6 +348,10 @@ const PatientProfilePage = () => {
         try {
             const base = `Medoho-Patient-${patient.id}-${(patient.name || 'record').replace(/\s+/g, '-')}`;
             await exportPatientRecordPdf({ fileBase: base.slice(0, 120) });
+            if (patient.appointmentStatus !== 'Completed') {
+                updatePatient(patient.id, { appointmentStatus: 'Completed' });
+                setPatient((p) => (p ? { ...p, appointmentStatus: 'Completed' } : p));
+            }
         } catch (e) {
             console.error(e);
             const message = e instanceof Error ? e.message : 'Unknown PDF error';
@@ -455,7 +483,9 @@ const PatientProfilePage = () => {
                                     {isEditingProfile ? (
                                         <textarea value={tempPatient.symptoms} onChange={(e) => setTempPatient({ ...tempPatient, symptoms: e.target.value })} className="w-full bg-white border border-slate-200 rounded-lg p-2 text-sm font-bold h-20 resize-none" />
                                     ) : (
-                                        <p className="text-sm font-bold text-slate-600 italic leading-relaxed">"{patient.symptoms || 'General wellness checkup'}"</p>
+                                        <p className="text-sm font-medium text-slate-800 leading-relaxed">
+                                            {patient.symptoms?.trim() ? patient.symptoms : 'Not provided.'}
+                                        </p>
                                     )}
                                 </div>
                             </div>
@@ -469,8 +499,12 @@ const PatientProfilePage = () => {
                                     <p className="text-xl font-black text-slate-800">{patient.age} Years</p>
                                 </div>
                                 <div className="space-y-1 text-right">
-                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Joined On</p>
-                                    <p className="text-sm font-black text-slate-600">{patient.joinDate}</p>
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                                        {appointmentDateFromNav ? 'Appointment Date' : 'Joined On'}
+                                    </p>
+                                    <p className="text-sm font-black text-slate-600">
+                                        {appointmentDateFromNav || patient.joinDate}
+                                    </p>
                                 </div>
                                 <div className="col-span-2 pt-2 border-t border-slate-50 space-y-4">
                                     <div className="flex items-center justify-between group">
@@ -520,12 +554,12 @@ const PatientProfilePage = () => {
                                     {String(patient.priority || patient.appointmentPriority || 'Normal').trim()}
                                 </span>
                             </div>
-                            <h3 className="text-[11px] font-black text-slate-300 uppercase tracking-[0.2em] mb-4">Real-time Vitals</h3>
+                            <h3 className="text-[11px] font-black text-slate-700 uppercase tracking-[0.2em] mb-4">Real-time Vitals</h3>
                             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-2 gap-2.5 sm:gap-3 min-w-0">
                                 <VitalInput icon={<HeartPulse size={22} />} label="BP" val={isEditingProfile ? (tempPatient.vitals?.bp || tempPatient.bp) : (patient.vitals?.bp || patient.bp)} unit="mmHg" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), bp: v } })} color="rose" />
-                                <VitalInput icon={<Beaker size={22} />} label="Sugar" val={isEditingProfile ? (tempPatient.vitals?.sugar || tempPatient.sugar) : (patient.vitals?.sugar || patient.sugar)} unit="mg/dL" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), sugar: v } })} color="violet" />
+                                <VitalInput icon={<TestTube size={22} />} label="Sugar" val={isEditingProfile ? (tempPatient.vitals?.sugar || tempPatient.sugar) : (patient.vitals?.sugar || patient.sugar)} unit="mg/dL" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), sugar: v } })} color="blue" />
                                 <VitalInput icon={<Thermometer size={22} />} label="Temp" val={isEditingProfile ? (tempPatient.vitals?.fever || tempPatient.fever) : (patient.vitals?.fever || patient.fever)} unit="°F" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), fever: v } })} color="amber" />
-                                <VitalInput icon={<Weight size={22} />} label="Weight" val={isEditingProfile ? (tempPatient.vitals?.weight || tempPatient.weight) : (patient.vitals?.weight || patient.weight)} unit="kg" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), weight: v } })} color="teal" />
+                                <VitalInput icon={<Weight size={22} />} label="Weight" val={isEditingProfile ? (tempPatient.vitals?.weight || tempPatient.weight) : (patient.vitals?.weight || patient.weight)} unit="kg" isEdit={isEditingProfile} onChange={(v) => setTempPatient({ ...tempPatient, vitals: { ...(tempPatient.vitals || {}), weight: v } })} color="emerald" />
                             </div>
                         </div>
                     </div>
@@ -598,8 +632,8 @@ const PatientProfilePage = () => {
                                                             </div>
                                                             <div className="w-px h-10 bg-slate-200"></div>
                                                             <div>
-                                                                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">PHYSICIAN</p>
-                                                                <p className="font-black text-[#1E293B] text-[13px]">{pres.doctorName}</p>
+                                                                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">PRESCRIBED BY</p>
+                                                                <p className="font-black text-[#1E293B] text-[13px]">{formatAttendingDoctorName(pres?.doctorName, patient?.doctorName)}</p>
                                                             </div>
                                                         </div>
                                                         <button
@@ -829,7 +863,9 @@ const PatientProfilePage = () => {
                                         <h5 className="text-[10px] font-black text-slate-300 uppercase tracking-widest italic underline decoration-brand-start decoration-2 underline-offset-8 mb-6">Patient Clinical Context & Narrative</h5>
                                         <div className="bg-slate-50 p-6 rounded-3xl border border-slate-100 mb-6">
                                             <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Chief Complaints / History</p>
-                                            <p className="text-sm font-medium text-slate-800 italic leading-relaxed">"{patient.symptoms || 'General wellness and routine clinical registration.'}"</p>
+                                            <p className="text-sm font-medium text-slate-800 leading-relaxed">
+                                                {patient.symptoms?.trim() ? patient.symptoms : 'Not provided.'}
+                                            </p>
                                         </div>
                                         <div className="bg-slate-50 p-6 rounded-3xl border border-slate-100">
                                             <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Residential Address</p>
@@ -937,8 +973,7 @@ const PatientProfilePage = () => {
                             <h3 className="text-[12px] font-black uppercase tracking-wide">Latest prescription</h3>
                             {printSnapshot.latestRx?.date ? (
                                 <p className="text-[10px] font-bold text-white/90 mt-1">
-                                    Dated {printSnapshot.latestRx.date}
-                                    {printSnapshot.latestRx.doctorName ? ` · ${printSnapshot.latestRx.doctorName}` : ''}
+                                    Dated {printSnapshot.latestRx.date} · {formatAttendingDoctorName(printSnapshot.latestRx?.doctorName, patient?.doctorName)}
                                 </p>
                             ) : (
                                 <p className="text-[10px] text-white/75 mt-1 italic">No dated prescription on file.</p>
@@ -1116,6 +1151,7 @@ const PatientProfilePage = () => {
             </div>
             <PrescriptionDetailsModal
                 prescription={viewingPrescription}
+                attendingDoctorName={patient?.doctorName}
                 onClose={() => setViewingPrescription(null)}
                 onEdit={(pres) => {
                     setViewingPrescription(null);
@@ -1125,12 +1161,14 @@ const PatientProfilePage = () => {
             />
             <BillDetailsModal
                 bill={viewingBill}
+                patient={patient}
                 onClose={() => setViewingBill(null)}
             />
 
             <AddPrescriptionModal
                 isOpen={showAddPrescriptionModal}
                 initialPrescription={editingPrescription}
+                attendingDoctorName={patient?.doctorName ?? ''}
                 onClose={() => {
                     setShowAddPrescriptionModal(false);
                     setEditingPrescription(null);
@@ -1143,6 +1181,7 @@ const PatientProfilePage = () => {
                         const updatedPatient = { ...patient, prescriptions: updatedPrescriptions };
                         setPatient(updatedPatient);
                         updatePatient(patient.id, { prescriptions: updatedPrescriptions });
+                        addPrescriptionFromPatientProfile(updatedPatient, newPres);
                         return;
                     }
                     const updatedPrescriptions = [newPres, ...(patient.prescriptions || [])];
@@ -1150,16 +1189,26 @@ const PatientProfilePage = () => {
                     setPatient(updatedPatient);
                     updatePatient(patient.id, { prescriptions: updatedPrescriptions });
                     addPrescriptionFromPatientProfile(updatedPatient, newPres);
+                    const followUpIdToComplete = resolveFollowUpIdForCompletion();
+                    if (followUpIdToComplete) {
+                        updateFollowUp(followUpIdToComplete, { status: 'Completed' });
+                    }
                 }}
             />
             <AddReportModal
                 isOpen={showAddReportModal}
                 onClose={() => setShowAddReportModal(false)}
-                onSave={(newRep) => {
-                    const updatedReports = [newRep, ...(patient.reports || [])];
-                    const updatedPatient = { ...patient, reports: updatedReports };
-                    setPatient(updatedPatient);
-                    updatePatient(patient.id, { reports: updatedReports });
+                defaultPatientId={patient?.id}
+                onSave={(newReports, targetPatientId) => {
+                    const pid = targetPatientId || patient?.id;
+                    if (!pid) return;
+                    const list = Array.isArray(newReports) ? newReports : [newReports];
+                    const existing = getPatientById(pid);
+                    if (!existing) return;
+                    const updatedReports = [...list, ...(existing.reports || [])];
+                    updatePatient(pid, { reports: updatedReports });
+                    const next = getPatientById(pid);
+                    if (next && patient?.id === pid) setPatient(next);
                 }}
             />
             <AddFollowUpModal
@@ -1167,7 +1216,8 @@ const PatientProfilePage = () => {
                 onClose={() => setShowAddFollowUpModal(false)}
                 patientName={patient.name}
                 onSave={(newFU) => {
-                    const updatedFU = [newFU, ...(patient.followUps || [])];
+                    const followUpWithStatus = { ...newFU, status: newFU?.status || 'Scheduled' };
+                    const updatedFU = [followUpWithStatus, ...(patient.followUps || [])];
                     const updatedPatient = { ...patient, followUps: updatedFU };
                     setPatient(updatedPatient);
                     updatePatient(patient.id, { followUps: updatedFU });
@@ -1188,10 +1238,10 @@ const PatientProfilePage = () => {
                         // Fallback: ensure central referrals feed always receives this record.
                         createReferral({
                             id: `PREF__${updatedPatient.id}__${newRef.id || Date.now()}`,
-                            from: newRef.referringDoctor || updatedPatient.doctorName || 'Dr. Assigned',
+                            from: (newRef.referringDoctor || updatedPatient.doctorName || '').trim() || '—',
                             fromSpec: updatedPatient.doctorSpeciality || updatedPatient.department || 'General Medicine',
                             fav: 'av-blue',
-                            to: newRef.doctorName || 'Dr. Specialist',
+                            to: (newRef.doctorName || '').trim() || '—',
                             toSpec: newRef.specialization || 'Specialist',
                             tav: 'av-teal',
                             patient: updatedPatient.name || newRef.patientName || 'Patient',
@@ -1243,7 +1293,7 @@ const formatFrequency = (freq) => {
     return freq;
 };
 
-const PrescriptionDetailsModal = ({ prescription, onClose, onEdit }) => {
+const PrescriptionDetailsModal = ({ prescription, onClose, onEdit, attendingDoctorName = '' }) => {
     if (!prescription) return null;
     return (
         <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1255,7 +1305,7 @@ const PrescriptionDetailsModal = ({ prescription, onClose, onEdit }) => {
                             Prescription Details
                         </div>
                         <p className="text-[9px] uppercase tracking-[0.15em] font-black text-emerald-50">
-                            {new Date(prescription.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })} • {prescription.doctorName}
+                            {new Date(prescription.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })} • {formatAttendingDoctorName(prescription?.doctorName, attendingDoctorName)}
                         </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1326,7 +1376,7 @@ const PrescriptionDetailsModal = ({ prescription, onClose, onEdit }) => {
     );
 };
 
-const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription }) => {
+const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription, attendingDoctorName = '' }) => {
     const [medicines, setMedicines] = useState([]);
     const [notes, setNotes] = useState('');
     const [activeEditId, setActiveEditId] = useState(null);
@@ -1343,7 +1393,7 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription }) 
                 meds.map((m, i) => ({
                     ...m,
                     id: m.id ?? `med-${initialPrescription.id}-${i}`,
-                    quantity: m.quantity != null && m.quantity !== '' ? String(m.quantity) : '1'
+                    quantity: m.quantity != null && m.quantity !== '' ? String(m.quantity) : ''
                 }))
             );
         } else {
@@ -1357,7 +1407,7 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription }) 
             id: Date.now(),
             name,
             dosage: '',
-            quantity: '1',
+            quantity: '',
             frequency: 'Twice a day',
             duration: '5 Days',
             instructions: 'After food'
@@ -1388,7 +1438,7 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription }) 
                 {
                     id: `PS-${Date.now()}`,
                     date: new Date().toISOString().split('T')[0],
-                    doctorName: 'Dr. Practitioner',
+                    doctorName: (attendingDoctorName || '').trim(),
                     medicines,
                     notes
                 },
@@ -1476,8 +1526,16 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription }) 
                                                 <input
                                                     type="number"
                                                     min={1}
-                                                    value={med.quantity ?? '1'}
-                                                    onChange={(e) => updateMedicine(med.id, 'quantity', e.target.value === '' ? '1' : String(Math.max(1, parseInt(e.target.value, 10) || 1)))}
+                                                    value={med.quantity ?? ''}
+                                                    onChange={(e) =>
+                                                        updateMedicine(
+                                                            med.id,
+                                                            'quantity',
+                                                            e.target.value === ''
+                                                                ? ''
+                                                                : String(Math.max(1, parseInt(e.target.value, 10) || 1))
+                                                        )
+                                                    }
                                                     className="w-full min-w-0 bg-white border border-slate-200 rounded-lg px-1.5 py-1.5 text-[11px] leading-none font-bold tabular-nums outline-none focus:border-brand-start shadow-sm text-center h-8 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                                 />
                                             </div>
@@ -1518,7 +1576,7 @@ const AddPrescriptionModal = ({ isOpen, onClose, onSave, initialPrescription }) 
                     <div className="grid grid-cols-1 gap-8">
                         <div className="space-y-4">
                             <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Notes / Advice</label>
-                            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm font-medium italic resize-none" placeholder="Enter clinical notes..." />
+                            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm font-bold text-slate-700 resize-none" placeholder="Enter clinical notes..." />
                         </div>
                     </div>
                 </div>
@@ -1542,17 +1600,17 @@ const VitalInput = ({ label, val, unit, isEdit, onChange, color, icon }) => {
             iconWrap: 'text-rose-500',
             inputFocus: 'focus:border-rose-300'
         },
-        violet: {
-            iconWrap: 'text-violet-500',
-            inputFocus: 'focus:border-violet-300'
+        blue: {
+            iconWrap: 'text-blue-500',
+            inputFocus: 'focus:border-blue-300'
         },
         amber: {
             iconWrap: 'text-amber-500',
             inputFocus: 'focus:border-amber-300'
         },
-        teal: {
-            iconWrap: 'text-teal-500',
-            inputFocus: 'focus:border-teal-300'
+        emerald: {
+            iconWrap: 'text-emerald-500',
+            inputFocus: 'focus:border-emerald-300'
         },
         brand: {
             iconWrap: 'text-slate-400 group-hover:text-slate-900',
@@ -1845,9 +1903,10 @@ const ReportDetailsModal = ({ report, onClose }) => {
     const [showFullImage, setShowFullImage] = useState(false);
     if (!report) return null;
     const preview = report.preview;
-    const isPdf = /\.pdf$/i.test(report.name);
+    const fileNameForType = report.fileName || report.name;
+    const isPdf = /\.pdf$/i.test(fileNameForType);
     const showPdfViewer = isPdf && !!preview;
-    const isImageExt = report.name.match(/\.(jpe?g|png|gif|webp)$/i) != null;
+    const isImageExt = fileNameForType.match(/\.(jpe?g|png|gif|webp)$/i) != null;
     const showImageViewer =
         !isPdf &&
         !!preview &&
@@ -1857,7 +1916,7 @@ const ReportDetailsModal = ({ report, onClose }) => {
         if (!preview) return;
         const link = document.createElement('a');
         link.href = preview;
-        link.download = report.name;
+        link.download = report.fileName || report.name;
         link.rel = 'noopener';
         link.click();
     };
@@ -1954,7 +2013,7 @@ const ReportDetailsModal = ({ report, onClose }) => {
                                 e.stopPropagation();
                                 const link = document.createElement('a');
                                 link.href = preview;
-                                link.download = report.name;
+                                link.download = report.fileName || report.name;
                                 link.click();
                             }}
                             className="bg-white/10 hover:bg-white/20 text-white p-3 rounded-full transition-colors flex items-center gap-2 text-[10px] font-black uppercase tracking-widest px-6"
@@ -1984,74 +2043,261 @@ const ReportDetailsModal = ({ report, onClose }) => {
     );
 };
 
-const AddReportModal = ({ isOpen, onClose, onSave }) => {
+const REPORT_TYPE_OPTIONS = ['Laboratory', 'Radiology', 'Cardiology', 'Pathology', 'Other'];
+
+const AddReportModal = ({ isOpen, onClose, onSave, defaultPatientId }) => {
     const fileInputRef = useRef(null);
     const [isDragging, setIsDragging] = useState(false);
+    const [selectedPatientId, setSelectedPatientId] = useState(defaultPatientId || '');
+    const [reportTitle, setReportTitle] = useState('');
+    const [reportType, setReportType] = useState('Laboratory');
+    const [reportDate, setReportDate] = useState(() => new Date().toISOString().split('T')[0]);
+    const [files, setFiles] = useState([]);
+    const [saving, setSaving] = useState(false);
+    const patientsList = useMemo(() => getPatientList() || [], [isOpen]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        setSelectedPatientId(defaultPatientId || '');
+        setReportTitle('');
+        setReportType('Laboratory');
+        setReportDate(new Date().toISOString().split('T')[0]);
+        setFiles([]);
+        setIsDragging(false);
+    }, [isOpen, defaultPatientId]);
 
     if (!isOpen) return null;
 
-    const handleFileUpload = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const persistedPreview = await readReportFilePreview(file);
-        onSave({
-            id: `REP-${Date.now()}`,
-            name: file.name,
-            size: (file.size / 1024 / 1024).toFixed(1) + ' MB',
-            type: 'Laboratory',
-            date: new Date().toISOString().split('T')[0],
-            preview: persistedPreview || URL.createObjectURL(file)
+    const maxBytes = 15 * 1024 * 1024;
+    const acceptPattern = /\.(png|jpe?g|webp|pdf)$/i;
+
+    const pushFiles = (incoming) => {
+        if (!incoming?.length) return;
+        const next = Array.from(incoming).filter((f) => {
+            if (f.size > maxBytes) {
+                window.alert(`"${f.name}" is over 15MB.`);
+                return false;
+            }
+            return acceptPattern.test(f.name) || f.type.startsWith('image/') || f.type === 'application/pdf';
         });
-        onClose();
+        if (next.length) setFiles((prev) => [...prev, ...next]);
+    };
+
+    const handleInputChange = (e) => {
+        pushFiles(e.target.files);
         e.target.value = '';
     };
 
+    const handleDrop = (e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        pushFiles(e.dataTransfer.files);
+    };
+
+    const removeFileAt = (index) => {
+        setFiles((prev) => prev.filter((_, i) => i !== index));
+    };
+
+    const handleSave = async () => {
+        if (!selectedPatientId) {
+            window.alert('Select a patient.');
+            return;
+        }
+        if (files.length === 0) {
+            window.alert('Add at least one image or PDF.');
+            return;
+        }
+        setSaving(true);
+        try {
+            const baseTitle = reportTitle.trim();
+            const out = [];
+            for (let i = 0; i < files.length; i += 1) {
+                const file = files[i];
+                const persistedPreview = await readReportFilePreview(file);
+                const displayName =
+                    baseTitle && files.length > 1
+                        ? `${baseTitle} (${i + 1})`
+                        : baseTitle || file.name;
+                out.push({
+                    id: `REP-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+                    name: displayName,
+                    fileName: file.name,
+                    size: `${(file.size / 1024 / 1024).toFixed(1)} MB`,
+                    type: reportType,
+                    date: reportDate,
+                    preview: persistedPreview || URL.createObjectURL(file)
+                });
+            }
+            onSave(out, selectedPatientId);
+            onClose();
+        } finally {
+            setSaving(false);
+        }
+    };
+
     return (
-        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white w-full max-w-[600px] rounded-[40px] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-300">
-                <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                    <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-amber-500 text-white rounded-2xl flex items-center justify-center">
-                            <Plus size={24} />
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white w-full max-w-lg rounded-[28px] shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-300">
+                <div className="bg-gradient-to-r from-[#2BB5B5] to-[#1E6B85] text-white px-5 sm:px-6 py-5 flex items-start justify-between gap-3 rounded-t-[28px]">
+                    <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                            <UserPlus className="w-6 h-6 text-white" />
                         </div>
-                        <h3 className="text-xl font-black text-slate-900">Add Medical Report</h3>
+                        <div>
+                            <h3 className="text-lg sm:text-xl font-black tracking-tight">Upload new report</h3>
+                            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-white/85 mt-1">Add report & images</p>
+                        </div>
                     </div>
-                    <button onClick={onClose} className="p-2 text-slate-400 hover:text-rose-500 transition-colors">
-                        <X size={24} />
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0"
+                        aria-label="Close"
+                    >
+                        <X className="w-5 h-5 text-white" />
                     </button>
                 </div>
 
-                <div className="p-10 space-y-8">
-                    {/* Drag and Drop Area */}
-                    <div
-                        onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-                        onDragLeave={() => setIsDragging(false)}
-                        onDrop={(e) => { e.preventDefault(); setIsDragging(false); /* Handle drop */ }}
-                        className={`border-4 border-dashed rounded-[32px] p-12 text-center transition-all cursor-pointer ${isDragging ? 'border-brand-start bg-brand-start/5' : 'border-slate-100 hover:border-slate-200'}`}
-                        onClick={() => fileInputRef.current.click()}
-                    >
-                        <div className="w-20 h-20 bg-slate-50 rounded-3xl flex items-center justify-center mx-auto mb-6 text-slate-400">
-                            <Upload size={32} />
+                <div className="p-5 sm:p-6 space-y-5 overflow-y-auto min-h-0">
+                    <div className="space-y-1.5">
+                        <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Patient</label>
+                        <div className="relative">
+                            <select
+                                value={selectedPatientId}
+                                onChange={(e) => setSelectedPatientId(e.target.value)}
+                                className="w-full appearance-none bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl py-3.5 pl-4 pr-10 text-sm font-bold text-[#1E293B] outline-none focus:border-[#2BB5B5] focus:ring-1 focus:ring-[#2BB5B5]/30"
+                            >
+                                <option value="">Select patient</option>
+                                {patientsList.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.name} ({p.id})
+                                    </option>
+                                ))}
+                            </select>
+                            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                         </div>
-                        <h4 className="text-lg font-black text-slate-700 mb-2">Drag & Drop or Click</h4>
-                        <p className="text-xs font-bold text-slate-400">Upload PDF, JPG or DICOM reports (Max 15MB)</p>
-                        <input type="file" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-6">
-                        <button className="flex items-center justify-center gap-3 bg-slate-100 hover:bg-slate-200 p-5 rounded-2xl transition-all group">
-                            <Camera size={20} className="text-slate-500 group-hover:text-brand-start" />
-                            <span className="text-[11px] font-black uppercase tracking-widest text-slate-600">Scan Capture</span>
-                        </button>
-                        <button onClick={() => fileInputRef.current.click()} className="flex items-center justify-center gap-3 bg-slate-100 hover:bg-slate-200 p-5 rounded-2xl transition-all group">
-                            <FileSearch size={20} className="text-slate-500 group-hover:text-brand-start" />
-                            <span className="text-[11px] font-black uppercase tracking-widest text-slate-600">Browse Files</span>
-                        </button>
+                    <div className="space-y-1.5">
+                        <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Report name</label>
+                        <input
+                            type="text"
+                            value={reportTitle}
+                            onChange={(e) => setReportTitle(e.target.value)}
+                            placeholder="e.g. Chest X-Ray follow-up"
+                            className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl py-3.5 px-4 text-sm font-bold text-[#1E293B] outline-none focus:border-[#2BB5B5] focus:ring-1 focus:ring-[#2BB5B5]/30 placeholder:font-medium placeholder:text-slate-400"
+                        />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Type</label>
+                            <div className="relative">
+                                <select
+                                    value={reportType}
+                                    onChange={(e) => setReportType(e.target.value)}
+                                    className="w-full appearance-none bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl py-3.5 pl-4 pr-10 text-sm font-bold text-[#1E293B] outline-none focus:border-[#2BB5B5] focus:ring-1 focus:ring-[#2BB5B5]/30"
+                                >
+                                    {REPORT_TYPE_OPTIONS.map((t) => (
+                                        <option key={t} value={t}>
+                                            {t}
+                                        </option>
+                                    ))}
+                                </select>
+                                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                            </div>
+                        </div>
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Date</label>
+                            <div className="relative">
+                                <input
+                                    type="date"
+                                    value={reportDate}
+                                    onChange={(e) => setReportDate(e.target.value)}
+                                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl py-3.5 pl-4 pr-4 text-sm font-bold text-[#1E293B] outline-none focus:border-[#2BB5B5] [color-scheme:light]"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="space-y-2">
+                        <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Images</label>
+                        <div
+                            onDragOver={(e) => {
+                                e.preventDefault();
+                                setIsDragging(true);
+                            }}
+                            onDragLeave={() => setIsDragging(false)}
+                            onDrop={handleDrop}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
+                            }}
+                            onClick={() => fileInputRef.current?.click()}
+                            className={`border-2 border-dashed rounded-2xl py-8 px-4 text-center transition-all cursor-pointer ${
+                                isDragging
+                                    ? 'border-[#2BB5B5] bg-[#2BB5B5]/5'
+                                    : 'border-sky-200/90 bg-sky-50/40 hover:border-[#2BB5B5]/50 hover:bg-sky-50/70'
+                            }`}
+                        >
+                            <div className="w-12 h-12 rounded-2xl bg-white border border-sky-100 flex items-center justify-center mx-auto mb-3 text-[#2BB5B5] shadow-sm">
+                                <Upload className="w-6 h-6" />
+                            </div>
+                            <p className="text-sm font-black text-[#0f766e]">Choose images</p>
+                            <p className="text-[11px] font-bold text-slate-500 mt-1">PNG, JPG, WebP, PDF — multiple files allowed</p>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                multiple
+                                accept="image/png,image/jpeg,image/jpg,image/webp,application/pdf"
+                                onChange={handleInputChange}
+                                className="hidden"
+                            />
+                        </div>
+                        {files.length > 0 && (
+                            <ul className="space-y-2">
+                                {files.map((f, idx) => (
+                                    <li
+                                        key={`${f.name}-${idx}`}
+                                        className="flex items-center justify-between gap-2 text-xs font-bold text-slate-700 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2"
+                                    >
+                                        <span className="truncate">{f.name}</span>
+                                        <span className="text-slate-400 shrink-0">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                removeFileAt(idx);
+                                            }}
+                                            className="text-rose-500 hover:text-rose-600 shrink-0 p-1"
+                                            aria-label="Remove file"
+                                        >
+                                            <X size={14} />
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
                     </div>
                 </div>
 
-                <div className="p-8 bg-slate-50 border-t border-slate-100 text-center">
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Reports are encrypted & stored securely</p>
+                <div className="p-5 sm:p-6 pt-0 flex flex-col sm:flex-row gap-3 border-t border-slate-100 bg-white">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="flex-1 py-3.5 rounded-2xl border-2 border-slate-200 text-slate-700 font-black text-xs uppercase tracking-widest hover:bg-slate-50 transition-colors"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleSave}
+                        disabled={saving}
+                        className="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-[#2BB5B5] to-[#1E6B85] text-white font-black text-xs uppercase tracking-widest shadow-lg shadow-[#1E6B85]/20 hover:opacity-95 transition-opacity disabled:opacity-50"
+                    >
+                        {saving ? 'Saving…' : 'Save report'}
+                    </button>
                 </div>
             </div>
         </div>
@@ -2141,29 +2387,33 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
 
     if (!isOpen) return null;
 
+    const fieldClass =
+        'w-full bg-white border-2 border-[#E2E8F0] rounded-2xl px-6 py-3.5 text-sm font-bold text-[#1E293B] outline-none focus:border-[#1a6b8a] focus:ring-2 focus:ring-[#1a6b8a]/20 focus:bg-white transition-all shadow-sm placeholder:text-slate-400';
+    const labelClass = 'text-xs font-black text-[#1a6b8a] uppercase tracking-wider ml-1';
+
     return (
-        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white w-full max-w-[550px] max-h-[90vh] min-h-0 rounded-[48px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
-                <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                    <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-rose-600 text-white rounded-2xl flex items-center justify-center">
+        <div className="fixed inset-0 z-[200] bg-[#0f1729]/50 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white w-full max-w-[550px] max-h-[90vh] min-h-0 rounded-[40px] shadow-2xl shadow-[#1a6b8a]/12 border border-[#1a6b8a]/10 flex flex-col overflow-hidden animate-in zoom-in-95 duration-300 ring-1 ring-[#1a6b8a]/5">
+                <div className="p-6 sm:p-8 flex items-center justify-between bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white shrink-0">
+                    <div className="flex items-center gap-4 min-w-0">
+                        <div className="w-12 h-12 bg-white/20 text-white rounded-2xl flex items-center justify-center border border-white/25 shadow-inner shrink-0">
                             <Share2 size={24} />
                         </div>
                         <div>
-                            <h3 className="text-xl font-black text-slate-900">Create Clinical Referral</h3>
-                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Advanced Outreach Module</p>
+                            <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">Create Clinical Referral</h3>
+                            <p className="text-[10px] font-black text-white/90 uppercase tracking-[0.2em] mt-1">Advanced Outreach Module</p>
                         </div>
                     </div>
-                    <button onClick={onClose} className="p-2 text-slate-400 hover:text-rose-500 transition-colors">
-                        <X size={24} />
+                    <button type="button" onClick={onClose} className="p-2 rounded-full text-white/90 hover:text-white hover:bg-white/20 transition-colors shrink-0" aria-label="Close">
+                        <X size={22} />
                     </button>
                 </div>
 
-                <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
-                <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-8 space-y-6 pb-4">
+                <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[#F8FAFC]">
+                <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-6 sm:p-8 space-y-6 pb-4">
                     {/* Patient Autocomplete */}
                     <div className="space-y-2 relative z-[220]">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Select Patient</label>
+                        <label className={labelClass}>Select Patient</label>
                         <div className="relative">
                             <input
                                 value={patientInput}
@@ -2174,11 +2424,11 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                                         setPatientSuggestions(PATIENTS_DATA.filter(p => p.name.toLowerCase().includes(val.toLowerCase())));
                                     } else setPatientSuggestions([]);
                                 }}
-                                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
+                                className={fieldClass}
                                 placeholder="Type patient name..."
                             />
                             {patientSuggestions.length > 0 && (
-                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border-2 border-[#1a6b8a]/15 rounded-[24px] shadow-xl shadow-[#1a6b8a]/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
                                     <div className="max-h-48 overflow-y-auto custom-scrollbar">
                                         {patientSuggestions.map(p => (
                                             <button
@@ -2188,10 +2438,10 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                                                     setFormData({ ...formData, patientName: p.name });
                                                     setPatientSuggestions([]);
                                                 }}
-                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
+                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-[#E0F7F6]/50 transition-colors border-b border-slate-100/80 flex items-center justify-between group"
                                             >
-                                                <span className="font-black text-slate-700 group-hover:text-rose-600 transition-colors">{p.name}</span>
-                                                <span className="text-[9px] text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg uppercase tracking-wider font-black">{p.id}</span>
+                                                <span className="font-black text-[#1E293B] group-hover:text-[#1a6b8a] transition-colors">{p.name}</span>
+                                                <span className="text-[9px] text-[#1a6b8a] bg-[#E0F7F6] px-2.5 py-1 rounded-lg uppercase tracking-wider font-black border border-[#1a6b8a]/10">{p.id}</span>
                                             </button>
                                         ))}
                                     </div>
@@ -2202,7 +2452,7 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
 
                     {/* Referring Doctor — search / pick from list (same data as before) */}
                     <div className="space-y-2 relative z-[215]">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referring Doctor</label>
+                        <label className={labelClass}>Referring Doctor</label>
                         <div className="relative">
                             <input
                                 value={referringDoctorInput}
@@ -2241,11 +2491,11 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                                         setReferringDoctorMenuOpen(false);
                                     }, 180);
                                 }}
-                                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
+                                className={fieldClass}
                                 placeholder="Search referring doctor..."
                             />
                             {referringDoctorMenuOpen && referringDoctorSuggestions.length > 0 && (
-                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border-2 border-[#1a6b8a]/15 rounded-[24px] shadow-xl shadow-[#1a6b8a]/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
                                     <div className="max-h-52 overflow-y-auto custom-scrollbar">
                                         {referringDoctorSuggestions.map((d) => (
                                             <button
@@ -2258,10 +2508,10 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                                                     setReferringDoctorSuggestions([]);
                                                     setReferringDoctorMenuOpen(false);
                                                 }}
-                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
+                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-[#E0F7F6]/50 transition-colors border-b border-slate-100/80 flex items-center justify-between group"
                                             >
-                                                <span className="font-black text-slate-700 group-hover:text-rose-600 transition-colors">{d.name}</span>
-                                                <span className="text-[9px] text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg uppercase tracking-wider font-black">{d.spec}</span>
+                                                <span className="font-black text-[#1E293B] group-hover:text-[#1a6b8a] transition-colors">{d.name}</span>
+                                                <span className="text-[9px] text-[#1a6b8a] bg-[#E0F7F6] px-2.5 py-1 rounded-lg uppercase tracking-wider font-black border border-[#1a6b8a]/10">{d.spec}</span>
                                             </button>
                                         ))}
                                     </div>
@@ -2272,7 +2522,7 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
 
                     {/* Referred to — type custom specialist OR pick from dropdown */}
                     <div className="space-y-2 relative z-[210]">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referred to (Specialist)</label>
+                        <label className={labelClass}>Referred to (Specialist)</label>
                         <div className="relative">
                             <input
                                 value={doctorInput}
@@ -2318,11 +2568,11 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                                         setDoctorMenuOpen(false);
                                     }, 180);
                                 }}
-                                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl px-6 py-3.5 text-sm font-black text-slate-700 outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm"
+                                className={fieldClass}
                                 placeholder="Search or type specialist / doctor..."
                             />
                             {doctorMenuOpen && doctorSuggestions.length > 0 && (
-                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border border-slate-200 rounded-[24px] shadow-2xl shadow-slate-900/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                                <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-[300] bg-white border-2 border-[#1a6b8a]/15 rounded-[24px] shadow-xl shadow-[#1a6b8a]/10 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
                                     <div className="max-h-52 overflow-y-auto custom-scrollbar">
                                         {doctorSuggestions.map((d) => (
                                             <button
@@ -2339,10 +2589,10 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                                                     setDoctorSuggestions([]);
                                                     setDoctorMenuOpen(false);
                                                 }}
-                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-slate-50 transition-colors border-b border-slate-50 flex items-center justify-between group"
+                                                className="w-full text-left px-6 py-4 text-xs font-bold hover:bg-[#E0F7F6]/50 transition-colors border-b border-slate-100/80 flex items-center justify-between group"
                                             >
-                                                <span className="font-black text-slate-700 group-hover:text-rose-600 transition-colors">{d.name}</span>
-                                                <span className="text-[9px] text-rose-600 bg-rose-50 px-2.5 py-1 rounded-lg uppercase tracking-wider font-black">{d.spec}</span>
+                                                <span className="font-black text-[#1E293B] group-hover:text-[#1a6b8a] transition-colors">{d.name}</span>
+                                                <span className="text-[9px] text-[#1a6b8a] bg-[#E0F7F6] px-2.5 py-1 rounded-lg uppercase tracking-wider font-black border border-[#1a6b8a]/10">{d.spec}</span>
                                             </button>
                                         ))}
                                     </div>
@@ -2352,34 +2602,41 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                     </div>
 
                     <div className="space-y-3">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Reason for Referral</label>
+                        <label className={labelClass}>Reason for Referral</label>
                         <textarea
                             rows={3}
                             value={formData.reason}
                             onChange={e => setFormData({ ...formData, reason: e.target.value })}
-                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-6 text-sm font-medium italic outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm resize-none"
+                            className="w-full bg-white border-2 border-[#E2E8F0] rounded-2xl p-5 sm:p-6 text-sm font-medium text-[#1E293B] outline-none focus:border-[#1a6b8a] focus:ring-2 focus:ring-[#1a6b8a]/20 focus:bg-white transition-all shadow-sm resize-none placeholder:text-slate-400"
                             placeholder="Explain the clinical necessity..."
                         />
                     </div>
                 </div>
 
                 {/* Outside scroll: native date picker is not clipped by overflow; layout stable on large / full-screen viewports */}
-                <div className="flex-shrink-0 px-8 pb-6 pt-2 border-t border-slate-100 bg-slate-50/40">
+                <div className="flex-shrink-0 px-6 sm:px-8 pb-5 pt-3 border-t border-[#1a6b8a]/10 bg-gradient-to-r from-[#E8F5F3]/50 via-white to-[#E0F7F6]/30">
                     <div className="space-y-2 max-w-full min-w-0">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Referral Date</label>
+                        <label className={labelClass}>Referral Date</label>
                         <input
                             type="date"
                             value={formData.date}
                             onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                            className="w-full max-w-full min-h-[52px] box-border bg-slate-50 border-2 border-slate-100 rounded-2xl px-4 sm:px-6 py-3 text-sm font-black text-slate-700 [color-scheme:light] outline-none focus:border-rose-400 focus:bg-white transition-all shadow-sm [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70 hover:[&::-webkit-calendar-picker-indicator]:opacity-100"
+                            className="w-full max-w-full min-h-[52px] box-border bg-white border-2 border-[#E2E8F0] rounded-2xl px-4 sm:px-6 py-3 text-sm font-bold text-[#1E293B] [color-scheme:light] outline-none focus:border-[#1a6b8a] focus:ring-2 focus:ring-[#1a6b8a]/20 transition-all shadow-sm [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70 hover:[&::-webkit-calendar-picker-indicator]:opacity-100"
                         />
                     </div>
                 </div>
                 </div>
 
-                <div className="p-8 border-t border-slate-100 flex items-center justify-end gap-3 bg-slate-50/50 shrink-0">
-                    <button onClick={onClose} className="px-6 py-3 text-slate-500 font-bold text-[11px] uppercase tracking-widest">Cancel</button>
+                <div className="px-6 sm:px-8 py-6 border-t border-[#1a6b8a]/12 flex flex-col-reverse sm:flex-row items-stretch sm:items-center sm:justify-end gap-3 shrink-0 bg-gradient-to-r from-[#E8F5F3]/90 via-[#F0FAFA] to-[#E0F7F6]/70">
                     <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-8 py-3.5 rounded-2xl border-2 border-slate-300/90 bg-white/90 text-[#0f172a] font-black text-sm uppercase tracking-[0.12em] shadow-sm hover:border-[#1a6b8a]/45 hover:bg-[#E0F7F6]/60 hover:text-[#0a0f1a] active:scale-[0.99] transition-all"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
                         onClick={() => {
                             const referring = (referringDoctorInput || formData.referringDoctor || '').trim();
                             const specialist = (doctorInput || formData.doctorName || '').trim();
@@ -2397,7 +2654,7 @@ const AddReferralModal = ({ isOpen, onClose, onSave, currentPatientName, current
                             !(referringDoctorInput || formData.referringDoctor || '').trim() ||
                             !(doctorInput || formData.doctorName || '').trim()
                         }
-                        className="bg-rose-600 disabled:opacity-50 text-white px-10 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-rose-600/20 hover:scale-105 active:scale-95 transition-all"
+                        className="btn-brand disabled:opacity-45 disabled:pointer-events-none disabled:shadow-none text-white px-10 py-3.5 rounded-2xl font-black text-sm uppercase tracking-widest shadow-xl shadow-[#1a6b8a]/25 hover:scale-[1.02] active:scale-[0.98] transition-all"
                     >
                         Issue Referral
                     </button>
@@ -2449,7 +2706,7 @@ const BillCard = ({ bill, onView }) => (
     </div>
 );
 
-const BillDetailsModal = ({ bill, onClose }) => {
+const BillDetailsModal = ({ bill, patient, onClose }) => {
     if (!bill) return null;
     const items = Array.isArray(bill.items) ? bill.items : [];
     const totalAmount = (parseFloat(bill.total) || 0).toFixed(2);
@@ -2459,9 +2716,18 @@ const BillDetailsModal = ({ bill, onClose }) => {
     const status = bill.status || 'Paid';
     const paymentMode = bill.paymentMode || 'Cash';
 
+    const patientName = (bill.patientName || patient?.name || '').trim() || '—';
+    const patientId = (bill.patientId || patient?.id || '').trim() || '—';
+    const ageRaw = bill.patientAge != null && bill.patientAge !== '' ? bill.patientAge : patient?.age;
+    const patientAgeLabel =
+        ageRaw !== undefined && ageRaw !== null && ageRaw !== '' ? `${ageRaw} yrs` : '—';
+    const patientGender = (bill.patientGender || patient?.gender || '').trim() || '—';
+    const patientPhone = (bill.patientPhone || patient?.phone || '').trim() || '—';
+    const departmentLabel = (bill.department || patient?.department || '').trim() || 'General Medicine';
+
     return (
-        <div className="fixed inset-0 z-[220] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#f4f7fb] w-full max-w-5xl max-h-[90vh] rounded-[28px] shadow-2xl overflow-hidden flex flex-col">
+        <div className="fixed inset-0 z-[220] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-[#f4f7fb] w-full max-w-3xl max-h-[90vh] rounded-[28px] shadow-2xl overflow-hidden flex flex-col">
                 <div className="bg-gradient-to-r from-[#1f6e96] to-[#2ca6ac] text-white px-6 py-5 flex items-start justify-between">
                     <div>
                         <p className="text-4xl font-black leading-none">Medoho</p>
@@ -2485,11 +2751,11 @@ const BillDetailsModal = ({ bill, onClose }) => {
                     </div>
                     <div>
                         <p className="text-[9px] text-slate-400 uppercase tracking-widest font-black">Attending doctor</p>
-                        <p className="text-sm text-slate-900 font-black mt-1">{bill.doctorName || 'Dr. Assigned'}</p>
+                        <p className="text-sm text-slate-900 font-black mt-1">{formatAttendingDoctorName(bill?.doctorName, patient?.doctorName)}</p>
                     </div>
                     <div>
                         <p className="text-[9px] text-slate-400 uppercase tracking-widest font-black">Department</p>
-                        <p className="text-sm text-slate-900 font-black mt-1">{bill.department || 'General Medicine'}</p>
+                        <p className="text-sm text-slate-900 font-black mt-1">{departmentLabel}</p>
                     </div>
                     <button onClick={onClose} className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
                         <X size={18} />
@@ -2501,11 +2767,11 @@ const BillDetailsModal = ({ bill, onClose }) => {
                         <div className="rounded-[18px] border border-slate-200 bg-white p-4">
                             <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-3">Patient information</p>
                             <div className="space-y-2 text-[12px]">
-                                <div className="flex justify-between"><span className="text-slate-500">Name</span><span className="font-black">{bill.patientName || '—'}</span></div>
-                                <div className="flex justify-between"><span className="text-slate-500">Patient ID</span><span className="font-black">{bill.patientId || '—'}</span></div>
-                                <div className="flex justify-between"><span className="text-slate-500">Age</span><span className="font-black">{bill.patientAge ? `${bill.patientAge} yrs` : '—'}</span></div>
-                                <div className="flex justify-between"><span className="text-slate-500">Gender</span><span className="font-black">{bill.patientGender || '—'}</span></div>
-                                <div className="flex justify-between"><span className="text-slate-500">Phone</span><span className="font-black">{bill.patientPhone || '—'}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Name</span><span className="font-black text-right pl-2">{patientName}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Patient ID</span><span className="font-black text-right pl-2">{patientId}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Age</span><span className="font-black text-right pl-2">{patientAgeLabel}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Gender</span><span className="font-black text-right pl-2">{patientGender}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-500">Phone</span><span className="font-black text-right pl-2">{patientPhone}</span></div>
                             </div>
                         </div>
                         <div className="rounded-[18px] border border-slate-200 bg-white p-4">
@@ -2557,16 +2823,75 @@ const BillDetailsModal = ({ bill, onClose }) => {
                         </div>
                     </div>
 
-                    <div className="rounded-[16px] border border-[#bfe9d7] bg-[#edf9f1] px-5 py-4 flex items-center justify-between">
-                        <div>
-                            <p className="text-[10px] uppercase tracking-widest text-[#15803d] font-black">Payment mode</p>
-                            <p className="text-2xl font-black text-[#0f172a] mt-1">{paymentMode}</p>
-                            <p className="text-[10px] text-[#15803d]">Payment received via {paymentMode}</p>
+                    <div className="space-y-4">
+                        <div
+                            className={`rounded-[16px] border border-[#bfe9d7] px-5 py-5 flex items-center justify-between gap-4 ${
+                                paymentMode === 'Split' ? 'bg-gradient-to-r from-[#edf9f1] to-[#e5f4ef]' : 'bg-[#edf9f1]'
+                            }`}
+                        >
+                            <div className="flex items-start gap-3 min-w-0">
+                                {paymentMode === 'Split' && (
+                                    <div className="w-11 h-11 rounded-2xl bg-amber-100 flex items-center justify-center shrink-0 shadow-inner">
+                                        <Zap className="w-5 h-5 text-amber-500" />
+                                    </div>
+                                )}
+                                <div>
+                                    <p className="text-[10px] uppercase tracking-widest text-[#0d9488] font-black">Payment mode</p>
+                                    <p className="text-2xl font-black text-[#0f172a] mt-0.5">
+                                        {paymentMode === 'Split' ? 'Split payment' : paymentMode}
+                                    </p>
+                                    <p className="text-[10px] text-[#15803d] mt-0.5">
+                                        Payment received via {paymentMode === 'Split' ? 'split payment' : paymentMode}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                                <p className="text-[10px] text-slate-500">Amount paid</p>
+                                <p className="text-3xl sm:text-4xl leading-none font-black text-[#16a34a]">₹{totalAmount}</p>
+                            </div>
                         </div>
-                        <div className="text-right">
-                            <p className="text-[10px] text-slate-500">Amount paid</p>
-                            <p className="text-4xl leading-none font-black text-[#16a34a]">₹{totalAmount}</p>
-                        </div>
+
+                        {paymentMode === 'Split' && Array.isArray(bill.splitPayments) && bill.splitPayments.length > 0 && (
+                            <div className="rounded-[18px] border-2 border-sky-100 bg-[#f0f7fb] p-5 sm:p-6">
+                                <p className="text-[11px] font-black text-[#1e5f8a] uppercase tracking-widest mb-4">Split payment breakdown</p>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    {bill.splitPayments.map((s, idx) => {
+                                        const modeLabel = s?.mode || 'Payment';
+                                        const m = String(modeLabel).toLowerCase();
+                                        const iconWrap =
+                                            m.includes('cash') ? (
+                                                <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center border border-emerald-100/80">
+                                                    <Banknote className="w-5 h-5 text-emerald-600" />
+                                                </div>
+                                            ) : m.includes('upi') || m.includes('online') ? (
+                                                <div className="w-10 h-10 rounded-xl bg-violet-50 flex items-center justify-center border border-violet-100/80">
+                                                    <Smartphone className="w-5 h-5 text-violet-600" />
+                                                </div>
+                                            ) : m.includes('card') ? (
+                                                <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center border border-slate-200/80">
+                                                    <CreditCard className="w-5 h-5 text-slate-600" />
+                                                </div>
+                                            ) : (
+                                                <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center border border-slate-200/80">
+                                                    <Wallet className="w-5 h-5 text-slate-600" />
+                                                </div>
+                                            );
+                                        return (
+                                            <div
+                                                key={`${modeLabel}-${idx}`}
+                                                className="bg-white rounded-2xl border border-slate-100/90 p-4 flex items-center gap-4 shadow-sm"
+                                            >
+                                                {iconWrap}
+                                                <div>
+                                                    <p className="text-sm font-bold text-slate-500">{modeLabel}</p>
+                                                    <p className="text-xl font-black text-slate-900">₹{Number(s?.amount || 0).toFixed(2)}</p>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
 
@@ -2585,9 +2910,9 @@ const BillDetailsModal = ({ bill, onClose }) => {
 };
 
 const buildInvoiceDefaults = (p) => {
-    const doc =
-        (p && (p.doctorName || p.attendingDoctor || p.primaryDoctor)) ||
-        'Dr. Assigned';
+    const doc = [p?.doctorName, p?.attendingDoctor, p?.primaryDoctor]
+        .map((x) => (x != null ? String(x).trim() : ''))
+        .find(Boolean) || '';
 
     let hospitalAddress = '';
     let clinicPhone = '';
@@ -3254,7 +3579,7 @@ const AddFollowUpModal = ({ isOpen, onClose, onSave, patientName }) => {
                     <button onClick={onClose} className="px-6 py-3 text-slate-500 font-bold text-[11px] uppercase tracking-widest">Cancel</button>
                     <button
                         onClick={() => {
-                            onSave({ ...formData, id: `SCH-${Date.now()}` });
+                            onSave({ ...formData, id: `SCH-${Date.now()}`, status: 'Scheduled' });
                             onClose();
                         }}
                         className="bg-indigo-600 text-white px-8 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest shadow-xl shadow-indigo-600/20 hover:scale-[1.02] active:scale-95 transition-all"

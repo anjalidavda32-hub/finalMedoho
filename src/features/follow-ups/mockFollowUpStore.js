@@ -16,7 +16,7 @@ const defaultFollowUps = [
         time: '10:00 AM',
         reason: 'Monthly BP Checkup',
         notes: 'Check blood pressure after 30 days of medication.',
-        status: 'Pending',
+        status: 'Scheduled',
         reminderRequired: true
     }
 ];
@@ -45,7 +45,10 @@ const persistFollowUps = (followUps, emit = false) => {
 
 const normalizeFollowUp = (item) => ({
     ...item,
-    status: item.status || 'Pending',
+    status:
+        String(item.status || '').trim().toLowerCase() === 'pending'
+            ? 'Scheduled'
+            : (item.status || 'Scheduled'),
     reminderRequired: item.reminderRequired ?? true
 });
 
@@ -61,13 +64,13 @@ const buildFollowUpsFromPatientRecords = () => {
                 patientId: patient.id,
                 patientName: patient.name || 'Patient',
                 doctorId: patient.doctorId || 'DR-001',
-                doctorName: patient.doctorName || 'Dr. Assigned',
+                doctorName: (patient.doctorName || '').trim() || '—',
                 lastVisitDate: patient.appointmentDate || patient.joinDate || new Date().toISOString().split('T')[0],
                 followUpDate: entry.date || entry.followUpDate || new Date().toISOString().split('T')[0],
                 time: entry.time || patient.appointmentTime || '10:00 AM',
                 reason: entry.reason || 'Follow-up Review',
                 notes: entry.notes || '',
-                status: entry.status || 'Pending',
+                status: entry.status || 'Scheduled',
                 reminderRequired: entry.reminderRequired ?? true
             }));
         });
@@ -94,7 +97,7 @@ export const addFollowUp = (followUpData) => {
     const newFollowUp = {
         ...followUpData,
         id: newId,
-        status: followUpData.status || 'Pending'
+        status: followUpData.status || 'Scheduled'
     };
     followUps.unshift(newFollowUp);
     persistFollowUps(followUps, true);

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, User, Phone, Mail, FileText, Activity, Thermometer, Droplet, Calendar, HeartPulse, Edit, Clock, ClipboardList, ShieldAlert, BadgeCheck, Download, Maximize2, FileDigit, Image, Search, ChevronRight, X } from 'lucide-react';
+import { ArrowLeft, User, Phone, Mail, FileText, Activity, Thermometer, TestTube, Calendar, HeartPulse, Edit, Clock, ClipboardList, ShieldAlert, BadgeCheck, Download, Maximize2, FileDigit, Image, Search, ChevronRight, X } from 'lucide-react';
 import { getPatientById } from '../mockPatientStore';
 import { getPrescriptionsByPatientId } from '../../prescriptions/mockPrescriptionStore';
 import { getFollowUpsByPatientId } from '../../follow-ups/mockFollowUpStore';
@@ -108,7 +108,7 @@ const PatientProfilePage = () => {
                             <div className="p-6 grid grid-cols-2 gap-4">
                                 <VitalBox label="Temp (°F)" value={patient.vitals?.fever || '--'} icon={<Thermometer size={20} className="text-amber-500" />} />
                                 <VitalBox label="Blood Pressure" value={patient.vitals?.bp || '--'} icon={<HeartPulse size={20} className="text-rose-500" />} />
-                                <VitalBox label="Blood Sugar" value={patient.vitals?.sugar || '--'} icon={<Droplet size={20} className="text-blue-500" />} />
+                                <VitalBox label="Blood Sugar" value={patient.vitals?.sugar || '--'} icon={<TestTube size={20} className="text-blue-500" />} />
                                 <VitalBox label="Weight (kg)" value={patient.vitals?.weight || '--'} icon={<User size={20} className="text-emerald-500" />} />
                             </div>
                         </div>

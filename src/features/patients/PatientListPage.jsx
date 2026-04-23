@@ -1,8 +1,34 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Search, Plus, Filter, Download, Calendar, Clock } from 'lucide-react';
 import ExcelJS from 'exceljs';
 import { getPatientList } from './mockPatientStore';
+
+function extractAppointmentYmd(value) {
+    if (value == null || value === '') return null;
+    const m = String(value).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : null;
+}
+
+function formatDateToDmy(value) {
+    if (value == null || value === '') return '';
+    const ymd = extractAppointmentYmd(value);
+    if (ymd) {
+        const [year, month, day] = ymd.split('-');
+        return `${day}-${month}-${year.slice(-2)}`;
+    }
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = String(d.getFullYear()).slice(-2);
+    return `${day}-${month}-${year}`;
+}
+
+function labelForAppointmentGroup(ymd) {
+    if (ymd == null || ymd === '__none__') return 'No appointment date';
+    return formatDateToDmy(ymd);
+}
 
 const PatientListPage = () => {
     const navigate = useNavigate();
@@ -10,7 +36,6 @@ const PatientListPage = () => {
     const [patients, setPatients] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [filterDept, setFilterDept] = useState('All');
-    const [filterDate, setFilterDate] = useState('');
     const [downloadPeriod, setDownloadPeriod] = useState('All Time');
     const [showDownloadModal, setShowDownloadModal] = useState(false);
     const [customFromDate, setCustomFromDate] = useState('');
@@ -21,32 +46,64 @@ const PatientListPage = () => {
         setPatients(getPatientList());
     }, [location.pathname, location.key]);
 
-    const filteredPatients = patients.filter(p => {
-        const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.id.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesDept = filterDept === 'All' || p.department === filterDept;
-        const matchesDate = !filterDate || p.appointmentDate === filterDate;
-        return matchesSearch && matchesDept && matchesDate;
-    });
+    const filteredPatients = useMemo(() => {
+        return patients.filter((p) => {
+            const matchesSearch =
+                p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                p.id.toLowerCase().includes(searchTerm.toLowerCase());
+            const matchesDept = filterDept === 'All' || p.department === filterDept;
+            return matchesSearch && matchesDept;
+        });
+    }, [patients, searchTerm, filterDept]);
+
+    /** Newest appointment dates first; rows without a date appear last. */
+    const appointmentsGrouped = useMemo(() => {
+        const list = [...filteredPatients];
+        list.sort((a, b) => {
+            const ay = extractAppointmentYmd(a.appointmentDate);
+            const by = extractAppointmentYmd(b.appointmentDate);
+            const aMissing = ay == null;
+            const bMissing = by == null;
+            if (aMissing && bMissing) return (a.name || '').localeCompare(b.name || '');
+            if (aMissing) return 1;
+            if (bMissing) return -1;
+            const diff = new Date(`${by}T12:00:00`).getTime() - new Date(`${ay}T12:00:00`).getTime();
+            if (diff !== 0) return diff;
+            const ta = a.appointmentTime || '';
+            const tb = b.appointmentTime || '';
+            if (ta !== tb) return ta.localeCompare(tb, undefined, { numeric: true });
+            return (a.name || '').localeCompare(b.name || '');
+        });
+
+        const out = [];
+        let lastKey = null;
+        for (const p of list) {
+            const ymd = extractAppointmentYmd(p.appointmentDate);
+            const key = ymd == null ? '__none__' : ymd;
+            if (key !== lastKey) {
+                lastKey = key;
+                out.push({ type: 'dateHeader', key, ymd, label: labelForAppointmentGroup(ymd ?? '__none__') });
+            }
+            out.push({ type: 'patient', patient: p });
+        }
+        return out;
+    }, [filteredPatients]);
 
     const exportToExcel = async () => {
         const workbook = new ExcelJS.Workbook();
         const worksheet = workbook.addWorksheet('Patients');
 
         worksheet.columns = [
-            { header: 'Patient ID', key: 'id', width: 12 },
+            { header: 'Patient ID', key: 'patientId', width: 12 },
             { header: 'Name', key: 'name', width: 26 },
             { header: 'Age', key: 'age', width: 8 },
-            { header: 'Gender', key: 'gender', width: 10 },
-            { header: 'Phone', key: 'phone', width: 16 },
             { header: 'Email', key: 'email', width: 28 },
-            { header: 'Department', key: 'department', width: 20 },
-            { header: 'Total visits', key: 'visitCount', width: 12 },
-            { header: 'Appointment date', key: 'appointmentDate', width: 16 },
-            { header: 'Appointment time', key: 'appointmentTime', width: 16 },
-            { header: 'Doctor', key: 'doctorName', width: 22 },
-            { header: 'Speciality', key: 'doctorSpeciality', width: 18 },
-            { header: 'Status', key: 'status', width: 14 },
-            { header: 'Join date', key: 'joinDate', width: 14 },
+            { header: 'Phone No', key: 'phone', width: 16 },
+            { header: 'Address', key: 'address', width: 28 },
+            { header: 'Gender', key: 'gender', width: 10 },
+            { header: 'Total Visits', key: 'visitCount', width: 12 },
+            { header: 'Last Appointment Date', key: 'lastAppointmentDate', width: 18 },
+            { header: 'Join Date', key: 'joinDate', width: 14 },
         ];
 
         const now = new Date();
@@ -73,20 +130,16 @@ const PatientListPage = () => {
         patientsToExport.forEach((patient) => {
             const visits = typeof patient.visitCount === 'number' && patient.visitCount >= 1 ? patient.visitCount : 1;
             worksheet.addRow({
-                id: patient.id ?? '',
+                patientId: patient.id ?? '',
                 name: patient.name ?? '',
                 age: patient.age ?? '',
-                gender: patient.gender ?? '',
-                phone: patient.phone ?? '',
                 email: patient.email ?? '',
-                department: patient.department ?? '',
+                phone: patient.phone ?? '',
+                address: patient.address ?? patient.adress ?? '',
+                gender: patient.gender ?? '',
                 visitCount: visits,
-                appointmentDate: patient.appointmentDate ?? '',
-                appointmentTime: patient.appointmentTime ?? '',
-                doctorName: patient.doctorName ?? '',
-                doctorSpeciality: patient.doctorSpeciality ?? '',
-                status: patient.status ?? '',
-                joinDate: patient.joinDate ?? '',
+                lastAppointmentDate: formatDateToDmy(patient.appointmentDate),
+                joinDate: formatDateToDmy(patient.joinDate),
             });
         });
 
@@ -131,49 +184,31 @@ const PatientListPage = () => {
                     </div>
                 </div>
 
-                {/* Filters */}
-                <div className="bg-white rounded-[28px] border border-[#E2E8F0] shadow-sm p-6 mb-8 flex flex-col md:flex-row gap-4 items-center justify-between">
-                    <div className="relative w-full md:w-96 group">
+                {/* Filters — search + department */}
+                <div className="mb-8 flex flex-col gap-3 rounded-[28px] border border-[#E2E8F0] bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:p-5 lg:gap-6 lg:p-6">
+                    <div className="group relative min-w-0 w-full sm:flex-1 lg:max-w-md xl:max-w-[24rem]">
                         <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] group-focus-within:text-brand-start transition-colors" size={18} />
                         <input
                             type="text"
                             placeholder="Search by name or ID..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
-                            className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-3 px-12 outline-none text-sm focus:border-brand-start focus:ring-4 focus:ring-brand-start/10 transition-all font-medium text-[#1E293B]"
+                            className="w-full min-w-0 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] py-3 pl-12 pr-4 text-sm font-medium text-[#1E293B] outline-none transition-all focus:border-brand-start focus:ring-4 focus:ring-brand-start/10"
                         />
                     </div>
-                    <div className="flex flex-col md:flex-row items-center gap-4 w-full md:w-auto">
-                        {/* Date Filter */}
-                        <div className="flex items-center gap-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-2 w-full md:w-auto hover:border-[#CBD5E1] focus-within:border-brand-start transition-all overflow-hidden shrink-0">
-                            <Calendar size={16} className="text-[#94A3B8]" />
-                            <input
-                                type="text"
-                                inputMode="numeric"
-                                placeholder="YYYY-MM-DD"
-                                value={filterDate}
-                                onChange={(e) => setFilterDate(e.target.value)}
-                                className="bg-transparent text-sm font-bold text-[#475569] outline-none w-full uppercase tracking-wider"
-                            />
-                            {filterDate && (
-                                <button onClick={() => setFilterDate('')} className="text-rose-500 hover:text-rose-600 font-bold ml-1 text-xs">Clear</button>
-                            )}
-                        </div>
-                        {/* Dept Filter */}
-                        <div className="flex items-center gap-2 w-full md:w-auto border border-[#E2E8F0] bg-[#F8FAFC] rounded-xl px-4 py-2 hover:border-[#CBD5E1] transition-all shrink-0">
-                            <Filter size={16} className="text-[#94A3B8]" />
-                            <select
-                                value={filterDept}
-                                onChange={(e) => setFilterDept(e.target.value)}
-                                className="bg-transparent text-sm font-bold text-[#475569] outline-none cursor-pointer flex-grow"
-                            >
-                                <option value="All">All Departments</option>
-                                <option value="General Medicine">General Medicine</option>
-                                <option value="Cardiology">Cardiology</option>
-                                <option value="Orthopedics">Orthopedics</option>
-                                <option value="Pediatrics">Pediatrics</option>
-                            </select>
-                        </div>
+                    <div className="flex min-w-0 w-full items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 transition-all hover:border-[#CBD5E1] sm:w-auto sm:min-w-[230px] sm:max-w-[280px] sm:px-4">
+                        <Filter size={16} className="shrink-0 text-[#94A3B8]" />
+                        <select
+                            value={filterDept}
+                            onChange={(e) => setFilterDept(e.target.value)}
+                            className="w-full min-w-0 max-w-full cursor-pointer bg-transparent text-sm font-bold text-[#475569] outline-none"
+                        >
+                            <option value="All">All Departments</option>
+                            <option value="General Medicine">General Medicine</option>
+                            <option value="Cardiology">Cardiology</option>
+                            <option value="Orthopedics">Orthopedics</option>
+                            <option value="Pediatrics">Pediatrics</option>
+                        </select>
                     </div>
                 </div>
 
@@ -197,51 +232,68 @@ const PatientListPage = () => {
                                         <td colSpan="6" className="px-6 py-10 text-center text-[#64748B] font-medium">No patients found.</td>
                                     </tr>
                                 ) : (
-                                    filteredPatients.map((p) => (
-                                        <tr key={p.id} className="border-b border-[#F1F5F9] hover:bg-[#F8FAFC]/50 transition-colors group">
-                                            <td className="px-6 py-4">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="w-10 h-10 rounded-full bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-xs uppercase shadow-inner border border-white">
-                                                        {p.name.substring(0, 2)}
+                                    appointmentsGrouped.map((row, i) => {
+                                        if (row.type === 'dateHeader') {
+                                            return (
+                                                <tr key={`date-${row.key}-${i}`} className="bg-slate-100/90 border-b border-slate-200/80">
+                                                    <td colSpan="6" className="px-6 py-2.5">
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <Calendar size={15} className="text-brand-start shrink-0" />
+                                                            <span className="text-[11px] font-black text-[#475569] uppercase tracking-widest">
+                                                                Appointments — {row.label}
+                                                            </span>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        }
+                                        const p = row.patient;
+                                        return (
+                                            <tr key={p.id} className="border-b border-[#F1F5F9] hover:bg-[#F8FAFC]/50 transition-colors group">
+                                                <td className="px-6 py-4">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="w-10 h-10 rounded-full bg-brand-start/10 text-brand-start flex items-center justify-center font-black text-xs uppercase shadow-inner border border-white">
+                                                            {p.name.substring(0, 2)}
+                                                        </div>
+                                                        <div>
+                                                            <p className="text-sm font-black text-[#1E293B]">{p.name}</p>
+                                                            <p className="text-[11px] font-bold text-[#64748B] mt-0.5 tracking-wider">{p.id} • {p.age} Yrs • {p.gender}</p>
+                                                        </div>
                                                     </div>
-                                                    <div>
-                                                        <p className="text-sm font-black text-[#1E293B]">{p.name}</p>
-                                                        <p className="text-[11px] font-bold text-[#64748B] mt-0.5 tracking-wider">{p.id} • {p.age} Yrs • {p.gender}</p>
+                                                </td>
+                                                <td className="px-6 py-4">
+                                                    <p className="text-[13px] font-bold text-[#1E293B]">{p.phone}</p>
+                                                    <p className="text-xs font-medium text-[#94A3B8]">{p.email}</p>
+                                                </td>
+                                                <td className="px-6 py-4 text-center">
+                                                    <span className="inline-flex min-w-[2.25rem] h-9 items-center justify-center rounded-full bg-brand-start/10 text-brand-start text-sm font-black border border-brand-start/15 tabular-nums">
+                                                        {typeof p.visitCount === 'number' ? p.visitCount : 1}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-4">
+                                                    <p className="text-[13px] font-black text-[#1E293B]">{p.appointmentTime || '—'}</p>
+                                                    <p className="text-[11px] font-bold text-[#94A3B8] mt-0.5 tabular-nums">{formatDateToDmy(p.appointmentDate) || '—'}</p>
+                                                </td>
+                                                <td className="px-6 py-4">
+                                                    <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${p.status === 'Active' || p.status === 'Admitted' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-slate-50 text-slate-500 border border-slate-200'}`}>
+                                                        {p.status}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-4">
+                                                    <div className="flex justify-center">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => navigate(`/patients/reschedule/${p.id}`)}
+                                                            className="flex items-center gap-2 bg-[#E8F5F3] text-[#2ab5b5] px-4 py-2 rounded-xl font-bold text-[11px] border border-[#B2DFDB] hover:bg-brand-gradient hover:text-white hover:border-transparent transition-all duration-300 shadow-sm"
+                                                        >
+                                                            <Clock size={14} />
+                                                            RESCHEDULE
+                                                        </button>
                                                     </div>
-                                                </div>
-                                            </td>
-                                            <td className="px-6 py-4">
-                                                <p className="text-[13px] font-bold text-[#1E293B]">{p.phone}</p>
-                                                <p className="text-xs font-medium text-[#94A3B8]">{p.email}</p>
-                                            </td>
-                                            <td className="px-6 py-4 text-center">
-                                                <span className="inline-flex min-w-[2.25rem] h-9 items-center justify-center rounded-full bg-brand-start/10 text-brand-start text-sm font-black border border-brand-start/15 tabular-nums">
-                                                    {typeof p.visitCount === 'number' ? p.visitCount : 1}
-                                                </span>
-                                            </td>
-                                            <td className="px-6 py-4">
-                                                <p className="text-[13px] font-black text-[#1E293B]">{p.appointmentTime || '—'}</p>
-                                                <p className="text-[11px] font-bold text-[#94A3B8] mt-0.5">{p.appointmentDate || '—'}</p>
-                                            </td>
-                                            <td className="px-6 py-4">
-                                                <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${p.status === 'Active' || p.status === 'Admitted' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-slate-50 text-slate-500 border border-slate-200'}`}>
-                                                    {p.status}
-                                                </span>
-                                            </td>
-                                            <td className="px-6 py-4">
-                                                <div className="flex justify-center">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => navigate(`/patients/reschedule/${p.id}`)}
-                                                        className="flex items-center gap-2 bg-[#E8F5F3] text-[#2ab5b5] px-4 py-2 rounded-xl font-bold text-[11px] border border-[#B2DFDB] hover:bg-brand-gradient hover:text-white hover:border-transparent transition-all duration-300 shadow-sm"
-                                                    >
-                                                        <Clock size={14} />
-                                                        RESCHEDULE
-                                                    </button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
                                 )}
                             </tbody>
                         </table>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { 
     ArrowLeft, Calendar, User, Activity, Folder, 
@@ -6,9 +6,13 @@ import {
     Clock, Stethoscope
 } from 'lucide-react';
 import { getPatientById, updatePatient, normalizeConsultationType } from './mockPatientStore';
-import { 
-    AppointmentStep, PatientDetailsStep, HealthInfoStep, 
-    DocumentsStep, ConfirmStep 
+import {
+    AppointmentStep,
+    PatientDetailsStep,
+    HealthInfoStep,
+    DocumentsStep,
+    ConfirmStep,
+    DOCTOR_DIRECTORY,
 } from './AddPatientPage';
 
 const ReschedulePatientPage = () => {
@@ -17,6 +21,21 @@ const ReschedulePatientPage = () => {
     const [currentStep, setCurrentStep] = useState(1);
     const [formData, setFormData] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [doctorSearch, setDoctorSearch] = useState('');
+
+    const filteredDoctors = useMemo(
+        () =>
+            DOCTOR_DIRECTORY.filter((d) => {
+                const q = (doctorSearch || '').trim().toLowerCase();
+                if (!q) return true;
+                return (
+                    d.name.toLowerCase().includes(q) ||
+                    d.specialization.toLowerCase().includes(q) ||
+                    d.department.toLowerCase().includes(q)
+                );
+            }),
+        [doctorSearch]
+    );
 
     useEffect(() => {
         const patient = getPatientById(id);
@@ -45,8 +64,10 @@ const ReschedulePatientPage = () => {
                 symptoms: '',
                 department: 'General Medicine',
                 documents: {},
-                ...patient
+                ...patient,
+                doctorSpeciality: patient.doctorSpeciality || patient.doctorSpecialization || '',
             });
+            setDoctorSearch(patient.doctorName || '');
         }
         setLoading(false);
     }, [id]);
@@ -79,6 +100,7 @@ const ReschedulePatientPage = () => {
         updatePatient(id, {
             ...formData,
             consultationType: normalizeConsultationType(formData?.consultationType),
+            doctorSpeciality: formData?.doctorSpeciality || formData?.doctorSpecialization || '',
             // Each completed reschedule counts as one more visit (was stuck at default 1 before).
             visitCount: currentVisits + 1,
         });
@@ -139,11 +161,19 @@ const ReschedulePatientPage = () => {
                     
                     <div className="xl:col-span-8 flex flex-col min-h-[600px]">
                         <div className="flex flex-col flex-1">
-                            {currentStep === 1 && <AppointmentStep data={formData} update={updateData} />}
+                            {currentStep === 1 && (
+                                <AppointmentStep
+                                    data={formData}
+                                    update={updateData}
+                                    doctorSearch={doctorSearch}
+                                    setDoctorSearch={setDoctorSearch}
+                                    filteredDoctors={filteredDoctors}
+                                />
+                            )}
                             {currentStep === 2 && <PatientDetailsStep data={formData} update={updateData} />}
                             {currentStep === 3 && <HealthInfoStep data={formData} update={updateData} />}
                             {currentStep === 4 && <DocumentsStep data={formData} update={updateData} />}
-                            {currentStep === 5 && <ConfirmStep data={formData} />}
+                            {currentStep === 5 && <ConfirmStep data={formData} submitAction="register" />}
 
                             <div className="mt-8 flex items-center justify-between pb-10">
                                 <button 
@@ -167,7 +197,7 @@ const ReschedulePatientPage = () => {
                                         onClick={handleSave}
                                         className="flex items-center gap-2 px-10 py-3 bg-brand-gradient text-white rounded-lg font-bold text-sm shadow-xl shadow-brand-start/20 hover:scale-[1.02] active:scale-98 transition-all"
                                     >
-                                        <Check size={16} /> Finalize reschedule
+                                        <Check size={16} /> Register
                                     </button>
                                 )}
                             </div>

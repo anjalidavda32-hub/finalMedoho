@@ -44,6 +44,7 @@ export async function exportPatientRecordPdf({ pageSelectorRoot = '#printable-re
     const margin = 6;
     const innerW = pageW - margin * 2;
     const innerH = pageH - margin * 2;
+    const capturePixelRatio = Math.min(1.5, Math.max(1, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
 
     try {
         for (let i = 0; i < pages.length; i++) {
@@ -51,12 +52,10 @@ export async function exportPatientRecordPdf({ pageSelectorRoot = '#printable-re
             const width = Math.max(el.scrollWidth, el.offsetWidth, 794);
             const height = Math.max(el.scrollHeight, el.offsetHeight, 1123);
             const imgData = await toPng(el, {
-                cacheBust: true,
-                pixelRatio: 2,
+                cacheBust: false,
+                pixelRatio: capturePixelRatio,
                 width,
                 height,
-                canvasWidth: width * 2,
-                canvasHeight: height * 2,
                 backgroundColor: '#ffffff',
                 skipFonts: true
             });

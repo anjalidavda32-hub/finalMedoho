@@ -56,6 +56,7 @@ const SubscriptionPlansPage = () => {
                     "₹100 per extra staff",
                     "Team Management",
                     "Report Management",
+                    "Lead Tracking System",
                     "Digital Prescriptions",
                     "Engine Prescription",
                     "Patient Management",
@@ -64,9 +65,7 @@ const SubscriptionPlansPage = () => {
                     "Multi-branch Support",
                     "Get hospital website"
                 ],
-                excluded: [
-                    "Lead Tracking System"
-                ]
+                excluded: []
             }
         },
         {

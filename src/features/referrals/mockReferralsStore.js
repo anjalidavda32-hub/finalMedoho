@@ -25,10 +25,10 @@ export const createReferralFromPatientProfile = (patient, referral) => {
 
     const newReferral = {
         id: `PREF-${Date.now()}`,
-        from: referral.referringDoctor || patient.doctorName || 'Dr. Assigned',
+        from: (referral.referringDoctor || patient.doctorName || '').trim() || '—',
         fromSpec: patient.doctorSpeciality || patient.department || 'General Medicine',
         fav: 'av-blue',
-        to: referral.doctorName || 'Dr. Specialist',
+        to: (referral.doctorName || '').trim() || '—',
         toSpec: referral.specialization || 'Specialist',
         tav: 'av-teal',
         patient: patient.name || referral.patientName || 'Patient',

@@ -10,6 +10,7 @@ const defaultPrescriptions = [
         patientName: 'Alex Johnson',
         doctorId: 'DR-001',
         doctorName: 'Dr. Rahul Mehta',
+        department: 'Cardiology',
         date: '2023-11-20',
         diagnosis: 'Mild Hypertension and Fatigue',
         medicines: [
@@ -51,7 +52,7 @@ export const addPrescription = (prescriptionData) => {
  * Maps a prescription saved from PatientProfile (modal) into the global list shape
  * used by /prescriptions (CreatePrescriptionPage uses the same store).
  */
-export function addPrescriptionFromPatientProfile(patient, profileRx) {
+function mapPatientProfilePrescription(patient, profileRx) {
     if (!patient?.id || !profileRx) return null;
     const medicines = (profileRx.medicines || []).map((m) => ({
         name: m.name || 'Medicine',
@@ -65,19 +66,56 @@ export function addPrescriptionFromPatientProfile(patient, profileRx) {
         'Clinical prescription';
     const advice = profileRx.notes ? String(profileRx.notes).trim() : '';
 
-    return addPrescription({
+    return {
         patientId: patient.id,
         patientName: patient.name || 'Patient',
         doctorId: 'DR-001',
-        doctorName: profileRx.doctorName || patient.doctorName || 'Dr. Assigned',
+        doctorName: (profileRx.doctorName || patient.doctorName || '').trim() || '',
         appointmentId: '',
         diagnosis,
         medicines,
         tests: [],
         advice,
         followUpDate: '',
-        date: profileRx.date
-    });
+        date: profileRx.date,
+        source: 'patient-profile',
+        sourcePrescriptionId: profileRx.id || ''
+    };
+}
+
+export function upsertPrescriptionFromPatientProfile(patient, profileRx) {
+    const mapped = mapPatientProfilePrescription(patient, profileRx);
+    if (!mapped) return null;
+    const prescriptions = getPrescriptionList();
+
+    const matchIndex =
+        mapped.sourcePrescriptionId
+            ? prescriptions.findIndex(
+                (p) =>
+                    p.patientId === mapped.patientId &&
+                    p.source === 'patient-profile' &&
+                    p.sourcePrescriptionId === mapped.sourcePrescriptionId
+            )
+            : -1;
+
+    if (matchIndex >= 0) {
+        const updated = {
+            ...prescriptions[matchIndex],
+            ...mapped
+        };
+        prescriptions[matchIndex] = updated;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(prescriptions));
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('medoho-prescriptions-changed'));
+        }
+        return updated;
+    }
+
+    return addPrescription(mapped);
+}
+
+export function addPrescriptionFromPatientProfile(patient, profileRx) {
+    return upsertPrescriptionFromPatientProfile(patient, profileRx);
 }
 
 export const getPrescriptionsByPatientId = (patientId) => {

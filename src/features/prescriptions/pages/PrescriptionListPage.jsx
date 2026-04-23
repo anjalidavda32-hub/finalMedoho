@@ -2,12 +2,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
     Search, FileText, Download, Eye,
     User, Calendar, Pill,
-    ClipboardList, X, Stethoscope
+    ClipboardList, X
 } from 'lucide-react';
 import ExcelJS from 'exceljs';
 
 import { getPrescriptionList } from '../mockPrescriptionStore';
 import { isDateInExportRange, exportRangeLabel } from '../../../utils/exportDateRange';
+import { downloadPrescriptionPdf } from '../../../utils/prescriptionPdf';
+import { formatDateDisplay } from '../../../utils/dateDisplay';
 
 function prescriptionMatchesQuery(rx, raw) {
     const q = raw.trim().toLowerCase();
@@ -17,6 +19,7 @@ function prescriptionMatchesQuery(rx, raw) {
         rx.patientId,
         rx.patientName,
         rx.doctorName,
+        rx.department,
         rx.diagnosis,
         rx.advice,
         rx.date,
@@ -32,45 +35,6 @@ function prescriptionMatchesQuery(rx, raw) {
     return parts.includes(q);
 }
 
-function buildPrescriptionPlainText(rx) {
-    let t = `PRESCRIPTION — ${rx.id}\n`;
-    t += `${'='.repeat(44)}\n`;
-    t += `Patient: ${rx.patientName || '—'}`;
-    if (rx.patientId) t += `  (${rx.patientId})`;
-    t += `\nDate: ${rx.date || '—'}\n`;
-    t += `Doctor: ${rx.doctorName || '—'}\n\n`;
-    t += `Diagnosis / Chief complaint:\n${rx.diagnosis || '—'}\n\n`;
-    t += `Medicines:\n`;
-    (rx.medicines || []).forEach((m, i) => {
-        t += `  ${i + 1}. ${m.name || '—'}\n`;
-        t += `     Dose: ${m.dose || '—'}  |  Duration: ${m.duration || '—'}\n`;
-        t += `     Instruction: ${m.instruction || '—'}\n`;
-    });
-    if ((rx.tests || []).filter(Boolean).length > 0) {
-        t += `\nTests / Investigations:\n  ${(rx.tests || []).filter(Boolean).join(', ')}\n`;
-    }
-    t += `\nDoctor notes / Advice:\n${rx.advice || '—'}\n`;
-    if (rx.followUpDate) {
-        t += `\nFollow-up date: ${rx.followUpDate}\n`;
-    }
-    t += `\n— End of prescription —\n`;
-    return t;
-}
-
-function downloadPrescriptionFile(rx) {
-    const blob = new Blob([buildPrescriptionPlainText(rx)], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const safeName = (rx.patientName || 'patient').replace(/[^\w\s-]/g, '').replace(/\s+/g, '_');
-    a.download = `${rx.id}_${safeName}.txt`;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-}
-
 const PrescriptionPreviewModal = ({ rx, onClose }) => {
     if (!rx) return null;
 
@@ -82,36 +46,54 @@ const PrescriptionPreviewModal = ({ rx, onClose }) => {
                 aria-modal="true"
                 aria-labelledby="rx-preview-title"
             >
-                <div className="bg-gradient-to-br from-[#0d9488] to-[#0f766e] p-5 sm:p-6 text-white relative shrink-0">
+                <div className="bg-[#1a9499] text-white px-5 sm:px-8 py-6 sm:py-7 shrink-0 relative pr-12 sm:pr-14">
                     <button
                         type="button"
                         onClick={onClose}
-                        className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 flex items-center justify-center hover:bg-white/25 transition-colors"
+                        className="absolute top-4 right-4 w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center hover:bg-white/25 transition-colors"
                         aria-label="Close"
                     >
                         <X size={18} />
                     </button>
-                    <div className="flex items-start gap-4 pr-10">
-                        <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-                            <FileText size={22} />
+                    <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-5 sm:gap-4">
+                        <div>
+                            <h3 className="text-2xl sm:text-3xl font-black tracking-tight">Medoho</h3>
+                            <p className="text-sm font-bold text-white/90 mt-2">Medoho Health Clinic</p>
+                            <p className="text-xs text-white/65 mt-1">123 Wellness Avenue</p>
+                            <p className="text-xs text-white/65">+91 1800-000-000</p>
+                        </div>
+                        <div className="text-left sm:text-right sm:pl-4">
+                            <h2 id="rx-preview-title" className="text-2xl font-black tracking-tight">
+                                PRESCRIPTION
+                            </h2>
+                            <p className="text-sm font-bold text-white/85 mt-1 tabular-nums">{rx.id}</p>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 sm:gap-4 mt-7 pt-6 border-t border-white/20">
+                        <div>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-white/60">Prescription date</p>
+                            <p className="font-bold text-sm mt-1.5">{formatDateDisplay(rx.date) || '—'}</p>
                         </div>
                         <div>
-                            <p id="rx-preview-title" className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-100 mb-1">
-                                {rx.id}
-                            </p>
-                            <h2 className="text-xl font-black tracking-tight">{rx.patientName}</h2>
-                            <p className="text-xs font-bold text-emerald-100 mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                                <span>{rx.date}</span>
-                                {rx.patientId && <span>ID: {rx.patientId}</span>}
+                            <p className="text-[10px] font-black uppercase tracking-widest text-white/60">Attending doctor</p>
+                            <p className="font-bold text-sm mt-1.5">{(rx.doctorName || '').trim() || '—'}</p>
+                        </div>
+                        <div>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-white/60">Department</p>
+                            <p className="font-bold text-sm mt-1.5">
+                                {rx.department && String(rx.department).trim() ? rx.department : '—'}
                             </p>
                         </div>
                     </div>
                 </div>
 
                 <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 min-h-0">
-                    <div className="flex items-center gap-2 text-sm font-bold text-[#64748B]">
-                        <Stethoscope size={16} className="text-[#0f766e]" />
-                        <span>{rx.doctorName || 'Dr. Assigned'}</span>
+                    <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-sm font-bold text-[#64748B]">
+                        <span className="inline-flex items-center gap-2">
+                            <User size={16} className="text-[#1a9499]" />
+                            {rx.patientName || '—'}
+                            {rx.patientId && <span className="text-[#94A3B8] font-bold">· {rx.patientId}</span>}
+                        </span>
                     </div>
 
                     <div>
@@ -182,7 +164,7 @@ const PrescriptionPreviewModal = ({ rx, onClose }) => {
                     {rx.followUpDate && (
                         <div className="flex items-center gap-2 text-xs font-bold text-[#64748B]">
                             <Calendar size={14} />
-                            Follow-up: {rx.followUpDate}
+                            Follow-up: {formatDateDisplay(rx.followUpDate) || rx.followUpDate}
                         </div>
                     )}
                 </div>
@@ -190,8 +172,8 @@ const PrescriptionPreviewModal = ({ rx, onClose }) => {
                 <div className="p-4 border-t border-slate-100 flex gap-3 bg-slate-50/80 shrink-0">
                     <button
                         type="button"
-                        onClick={() => downloadPrescriptionFile(rx)}
-                        className="flex-1 py-3.5 bg-[#0f766e] text-white rounded-xl font-black text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 hover:opacity-95 transition-opacity"
+                        onClick={() => downloadPrescriptionPdf(rx)}
+                        className="flex-1 py-3.5 bg-[#1a9499] text-white rounded-xl font-black text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 hover:brightness-95 transition-[filter]"
                     >
                         <Download size={16} /> Download
                     </button>
@@ -271,7 +253,7 @@ const PrescriptionListPage = () => {
                 const tests = (rx.tests || []).filter(Boolean).join(', ');
                 return {
                     id: rx.id || '',
-                    date: rx.date || '',
+                    date: formatDateDisplay(rx.date) || '',
                     patientId: rx.patientId || '',
                     patientName: rx.patientName || '',
                     doctorName: rx.doctorName || '',
@@ -279,7 +261,7 @@ const PrescriptionListPage = () => {
                     medicines: medicines || '—',
                     tests: tests || '—',
                     advice: rx.advice || '—',
-                    followUpDate: rx.followUpDate || '—'
+                    followUpDate: formatDateDisplay(rx.followUpDate) || '—'
                 };
             });
 
@@ -412,7 +394,7 @@ const PrescriptionListPage = () => {
                                             </p>
                                             <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-700">
                                                 <Calendar size={14} className="text-brand-start shrink-0" />
-                                                {rx.date}
+                                                {formatDateDisplay(rx.date) || '—'}
                                             </span>
                                         </div>
 
@@ -428,7 +410,7 @@ const PrescriptionListPage = () => {
                                         </div>
 
                                         {/* Actions */}
-                                        <div className="lg:col-span-2 flex flex-row sm:flex-row lg:flex-col gap-2 justify-stretch sm:justify-end lg:justify-center shrink-0 min-w-0">
+                                        <div className="lg:col-span-2 flex flex-row sm:flex-row lg:flex-col gap-2 justify-stretch sm:justify-end lg:justify-start lg:justify-self-end lg:items-end shrink-0 min-w-0">
                                             <button
                                                 type="button"
                                                 onClick={() => setPreviewRx(rx)}
@@ -438,7 +420,7 @@ const PrescriptionListPage = () => {
                                             </button>
                                             <button
                                                 type="button"
-                                                onClick={() => downloadPrescriptionFile(rx)}
+                                                onClick={() => downloadPrescriptionPdf(rx)}
                                                 className="flex-1 lg:flex-none lg:w-[132px] py-2 px-3 rounded-lg text-[9px] font-bold uppercase tracking-wide text-white bg-brand-gradient shadow-sm shadow-brand-start/20 flex items-center justify-center gap-1.5 hover:scale-[1.02] transition-all"
                                             >
                                                 <Download size={14} className="shrink-0" />

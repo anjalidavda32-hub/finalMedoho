@@ -8,6 +8,13 @@ import { matchesMultiWordQuery } from '../../utils/textSearch';
 
 const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
 const initials = (s) => s.trim().split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
+/** YYYY-MM-DD for list UI when `date` is full ISO string */
+const displayInvoiceDate = (d) => {
+    if (d == null || d === '') return '—';
+    const s = String(d);
+    const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : s;
+};
 
 const BillingPage = () => {
     const [invoices, setInvoices] = useState([]);
@@ -365,7 +372,8 @@ const BillingPage = () => {
     const splitBal = calcSplitBalance();
 
     return (
-        <div className="p-8 lg:p-10 w-full relative">
+        <div className="min-h-full w-full min-w-0 max-w-[100vw] overflow-x-hidden bg-[#F8FAFC] px-3 py-4 sm:px-4 sm:py-5 md:px-6 md:py-6 lg:px-8 pb-6 relative">
+            <div className="mx-auto w-full min-w-0 max-w-[1440px]">
             <ReportExportModal
                 open={exportPickerOpen}
                 onClose={() => setExportPickerOpen(false)}
@@ -374,175 +382,186 @@ const BillingPage = () => {
 
             {/* Toast */}
             {toastMsg && (
-                <div className="fixed bottom-6 right-6 z-[200] flex items-center gap-2.5 bg-[#10b981] text-white border-2 border-white rounded-2xl px-5 py-3 text-[13px] font-bold shadow-[0_8px_24px_rgba(16,185,129,0.3)] animate-fade-in-up">
+                <div className="fixed bottom-4 left-4 right-4 z-[200] flex items-center justify-center gap-2.5 rounded-2xl border-2 border-white bg-[#10b981] px-5 py-3 text-[13px] font-medium text-white shadow-[0_8px_24px_rgba(16,185,129,0.3)] animate-fade-in-up sm:left-auto sm:right-6 sm:justify-start">
                     <CheckCircle2 size={16} strokeWidth={2.5} />
                     <span>{toastMsg}</span>
                 </div>
             )}
 
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8 pb-1">
-                <div>
-                    <h2 className="text-[28px] font-black text-[#1E293B] tracking-[-0.5px] mb-1">Billing</h2>
-                    <p className="text-[13px] font-medium text-[#64748B]">Manage invoices and payments</p>
+            <div className="mb-6 flex w-full min-w-0 flex-col items-stretch justify-between gap-4 pb-1 sm:mb-8 md:flex-row md:items-end">
+                <div className="min-w-0">
+                    <h2 className="text-2xl font-bold tracking-tight text-[#1E293B] sm:text-[26px]">Billing</h2>
                 </div>
-                <div className="flex items-center gap-3 mt-4 md:mt-0">
+                <div className="flex w-full min-w-0 flex-wrap items-stretch gap-2.5 sm:w-auto sm:justify-end md:shrink-0">
                     <button 
                         type="button"
                         onClick={() => setExportPickerOpen(true)}
-                        className="bg-white border-2 border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1] py-3.5 px-6 rounded-2xl font-black text-sm tracking-wide flex items-center justify-center gap-2 hover:scale-[1.02] transition-all shadow-sm"
+                        className="min-w-0 flex-1 rounded-xl border border-[#E2E8F0] bg-white py-2.5 px-4 text-sm font-bold text-[#64748B] shadow-sm flex items-center justify-center gap-2 transition-all hover:border-[#CBD5E1] hover:text-[#1E293B] sm:min-w-[150px] sm:flex-none"
                     >
-                        <Download size={18} strokeWidth={2.5} /> <span className="hidden sm:inline">Download Excel</span>
+                        <Download size={17} strokeWidth={2} className="shrink-0 opacity-80" /> <span className="hidden sm:inline">Download Excel</span><span className="sm:hidden">Export</span>
                     </button>
                     <button 
                         onClick={openModal}
-                        className="bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5] text-white border-none py-[13px] px-[28px] rounded-[14px] font-black text-[13px] tracking-[0.02em] flex items-center gap-2 shadow-[0_8px_24px_-8px_rgba(26,107,138,0.4)] hover:-translate-y-[1px] hover:shadow-[0_12px_28px_-8px_rgba(26,107,138,0.5)] transition-all"
+                        className="min-w-0 flex-1 rounded-xl bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5] py-2.5 px-4 text-sm font-semibold text-white shadow-md flex items-center justify-center gap-2 transition-all hover:opacity-[0.97] sm:flex-none sm:px-6"
                     >
-                        <Plus size={18} strokeWidth={2.5} /> Generate Invoice
+                        <Plus size={17} strokeWidth={2} className="shrink-0" /> <span className="truncate">Generate Invoice</span>
                     </button>
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-[18px] mb-[28px]">
-                <div className="bg-white rounded-[20px] border border-[#E2E8F0] p-[22px] px-[24px] flex items-center gap-[18px] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
-                    <div className="w-[52px] h-[52px] rounded-[14px] bg-[#10b981] flex justify-center items-center shrink-0">
-                        <Banknote size={24} color="#fff" strokeWidth={2} />
+            <div className="mb-6 grid w-full min-w-0 grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 md:mb-7">
+                <div className="flex items-center gap-4 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-sm">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#10b981]">
+                        <Banknote size={22} color="#fff" strokeWidth={2} />
                     </div>
-                    <div>
-                        <div className="text-[13px] font-semibold text-[#64748B] mb-1">Total Revenue</div>
-                        <div className="text-[26px] font-black text-[#1E293B] tracking-[-0.5px]">{inr(invoices.filter(i=>i.status==='paid').reduce((s,i)=>s+i.amount,0))}</div>
+                    <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#64748B]">Total Revenue</div>
+                        <div className="text-xl font-bold tabular-nums tracking-tight text-[#1E293B] sm:text-[22px]">
+                            {inr(invoices.filter(i=>i.status==='paid').reduce((s,i)=>s+i.amount,0))}
+                        </div>
                     </div>
                 </div>
-                <div className="bg-white rounded-[20px] border border-[#E2E8F0] p-[22px] px-[24px] flex items-center gap-[18px] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
-                    <div className="w-[52px] h-[52px] rounded-[14px] bg-[#f59e0b] flex justify-center items-center shrink-0">
-                        <FileDigit size={24} color="#fff" strokeWidth={2} />
+                <div className="flex items-center gap-4 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-sm">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#f59e0b]">
+                        <FileDigit size={22} color="#fff" strokeWidth={2} />
                     </div>
-                    <div>
-                        <div className="text-[13px] font-semibold text-[#64748B] mb-1">Pending Payments</div>
-                        <div className="text-[26px] font-black text-[#1E293B] tracking-[-0.5px]">{inr(invoices.filter(i=>i.status==='pending').reduce((s,i)=>s+i.amount,0))}</div>
+                    <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#64748B]">Pending Payments</div>
+                        <div className="text-xl font-bold tabular-nums tracking-tight text-[#1E293B] sm:text-[22px]">
+                            {inr(invoices.filter(i=>i.status==='pending').reduce((s,i)=>s+i.amount,0))}
+                        </div>
                     </div>
                 </div>
             </div>
 
-            <div className="bg-white border border-[#E2E8F0] rounded-[22px] overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.03)] mb-6">
-                <div className="p-5 px-7 border-b border-[#E2E8F0] flex flex-col gap-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                        <div className="text-[16px] font-black text-[#1E293B]">Recent Invoices</div>
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-[10px] px-3 py-1 text-[11px] font-black text-[#64748B]">
+            <div className="mb-6 w-full min-w-0 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm">
+                <div className="border-b border-[#E2E8F0] p-4 sm:p-5">
+                    <div className="mb-4 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <h3 className="text-[15px] font-semibold text-[#1E293B] sm:text-base">Recent Invoices</h3>
+                        <span className="inline-flex w-fit items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#64748B]">
                             {filteredInvoices.length === invoices.length
                                 ? `${invoices.length} total`
                                 : `${filteredInvoices.length} shown · ${invoices.length} total`}
-                        </div>
+                        </span>
                     </div>
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                        <div className="lg:col-span-5 relative">
-                            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
+                    <div className="flex w-full min-w-0 flex-col gap-2.5 lg:flex-row lg:items-stretch lg:gap-3">
+                        <div className="relative min-w-0 flex-1 lg:min-w-[200px]">
+                            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" strokeWidth={2} />
                             <input
                                 type="text"
                                 value={invoiceListSearch}
                                 onChange={(e) => setInvoiceListSearch(e.target.value)}
-                                placeholder="Search by patient name or invoice no…"
-                                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-[12px] py-2.5 pl-10 pr-3 text-[13px] font-semibold text-[#1E293B] outline-none focus:bg-white focus:border-[#1a6b8a]/35 focus:ring-2 focus:ring-[#1a6b8a]/10"
+                                placeholder="Search name or invoice no…"
+                                className="h-10 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-0 pl-9 pr-3 text-sm font-normal text-[#1E293B] placeholder:text-[#94A3B8] outline-none transition-colors focus:border-[#1a6b8a]/40 focus:bg-white focus:ring-1 focus:ring-[#1a6b8a]/10"
                             />
                         </div>
-                        <div className="lg:col-span-3 flex items-center gap-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-[12px] px-3 py-2">
-                            <Calendar size={16} className="text-[#1a6b8a] shrink-0" />
-                            <div className="flex flex-col min-w-0 flex-1">
-                                <span className="text-[9px] font-black text-[#94A3B8] uppercase tracking-wider">Invoice date</span>
+                        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-2.5 lg:w-auto lg:shrink-0 lg:gap-3">
+                            <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 sm:min-w-[200px] lg:min-w-0 lg:flex-initial lg:w-[220px]">
+                                <Calendar size={15} className="shrink-0 text-[#1a6b8a]/90" strokeWidth={2} />
                                 <input
                                     type="date"
                                     value={listDateFilter}
                                     onChange={(e) => setListDateFilter(e.target.value)}
-                                    className="w-full bg-transparent border-none outline-none text-[12px] font-bold text-[#1E293B] cursor-pointer py-0.5"
+                                    className="min-w-0 flex-1 cursor-pointer border-none bg-transparent p-0 text-sm font-medium text-[#1E293B] outline-none"
+                                    aria-label="Filter by invoice date"
                                 />
+                                {listDateFilter && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setListDateFilter('')}
+                                        className="shrink-0 rounded p-1 text-[#94A3B8] transition-colors hover:bg-slate-200/60 hover:text-[#1a6b8a]"
+                                        aria-label="Clear date filter"
+                                    >
+                                        <X size={14} strokeWidth={2} />
+                                    </button>
+                                )}
                             </div>
-                            {listDateFilter && (
-                                <button
-                                    type="button"
-                                    onClick={() => setListDateFilter('')}
-                                    className="p-1.5 rounded-lg text-[#94A3B8] hover:bg-[#1a6b8a]/10 hover:text-[#1a6b8a]"
-                                    aria-label="Clear date filter"
+                            <div className="relative min-w-0 flex-1 sm:min-w-[200px] lg:w-[220px] lg:shrink-0">
+                                <Filter size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" strokeWidth={2} />
+                                <select
+                                    value={paymentFilter}
+                                    onChange={(e) => setPaymentFilter(e.target.value)}
+                                    className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-0 pl-9 pr-3 text-left text-sm font-medium text-[#1E293B] outline-none transition-colors focus:border-[#1a6b8a]/40"
+                                    aria-label="Filter by payment status"
                                 >
-                                    <X size={16} />
-                                </button>
-                            )}
-                        </div>
-                        <div className="lg:col-span-4 relative">
-                            <Filter size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94A3B8] pointer-events-none" />
-                            <select
-                                value={paymentFilter}
-                                onChange={(e) => setPaymentFilter(e.target.value)}
-                                className="w-full appearance-none bg-[#F8FAFC] border border-[#E2E8F0] rounded-[12px] py-2.5 pl-9 pr-3 text-[12px] font-bold text-[#1E293B] outline-none focus:border-[#1a6b8a]/35 cursor-pointer"
-                                aria-label="Filter by payment status"
-                            >
-                                <option value="all">All payments</option>
-                                <option value="paid">Paid only</option>
-                                <option value="pending">Unpaid only</option>
-                            </select>
+                                    <option value="all">All payments</option>
+                                    <option value="paid">Paid only</option>
+                                    <option value="pending">Unpaid only</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
                 </div>
                 
-                <div>
+                <div className="min-w-0">
                     {!invoices.length ? (
                         <div className="py-14 text-center text-[#94A3B8]">
                             <FileText size={40} className="mx-auto mb-3.5 opacity-40" strokeWidth={1.5} />
-                            <p className="text-[14px] font-bold text-[#64748B]">No invoices yet</p>
-                            <span className="text-[12px] font-medium block mt-1">Generate your first invoice</span>
+                            <p className="text-[14px] font-medium text-[#64748B]">No invoices yet</p>
+                            <span className="mt-1 block text-[12px] font-normal text-[#94A3B8]">Generate your first invoice</span>
                         </div>
                     ) : !filteredInvoices.length ? (
                         <div className="py-14 text-center text-[#94A3B8] px-6">
                             <FileText size={40} className="mx-auto mb-3.5 opacity-40" strokeWidth={1.5} />
-                            <p className="text-[14px] font-bold text-[#64748B]">No invoices match your filters</p>
-                            <span className="text-[12px] font-medium block mt-2">Try another date, name, or payment status</span>
+                            <p className="text-[14px] font-medium text-[#64748B]">No invoices match your filters</p>
+                            <span className="mt-2 block text-[12px] font-normal text-[#94A3B8]">Try another date, name, or payment status</span>
                         </div>
                     ) : (
                         filteredInvoices.map((inv, idx) => (
                             <div
                                 key={inv.id}
-                                className={`flex items-center p-[18px] px-7 gap-3.5 transition-colors hover:bg-[#F8FAFC] ${
+                                className={`flex flex-col gap-3 p-4 transition-colors hover:bg-[#F8FAFC] sm:flex-row sm:items-center sm:gap-3 sm:px-5 md:px-6 lg:px-7 sm:py-[18px] ${
                                     idx !== filteredInvoices.length - 1 ? 'border-b border-[#F1F5F9]' : ''
                                 }`}
                             >
-                                <div className="flex-1 min-w-0">
-                                    <div className="text-[13px] font-black text-[#1E293B]">{inv.id}</div>
-                                    <div className="text-[11px] font-semibold text-[#94A3B8] mt-0.5 tracking-[0.02em] truncate">
-                                        {inv.name} &nbsp;·&nbsp; {inv.date} &nbsp;·&nbsp;{' '}
+                                <div className="min-w-0 flex-1">
+                                    <div className="truncate text-[14px] font-bold text-[#1E293B]">
+                                        {inv.name || '—'}
+                                    </div>
+                                    <div className="mt-1 text-sm font-medium leading-snug text-[#64748B] sm:truncate">
+                                        {inv.id}
+                                        {' '}
+                                        · {displayInvoiceDate(inv.date)} ·
                                         {inv.payMode === 'cash'
-                                            ? '💵'
+                                            ? ' 💵'
                                             : inv.payMode === 'card'
-                                              ? '💳'
+                                              ? ' 💳'
                                               : inv.payMode === 'upi'
-                                                ? '📱'
-                                                : '⚡'}{' '}
+                                                ? ' 📱'
+                                                : ' ⚡'}{' '}
                                         {inv.payLabel || 'Cash'}
                                     </div>
                                 </div>
-                                <span className="text-[15px] font-black text-[#1E293B] mr-3 shrink-0">
-                                    {inr(inv.amount)}
-                                </span>
-                                <span
-                                    className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-[0.07em] border shrink-0 ${
-                                        inv.status === 'paid'
-                                            ? 'bg-[#f0fdf4] text-[#16a34a] border-[#dcfce7]'
-                                            : 'bg-[#fffbeb] text-[#d97706] border-[#fde68a]'
-                                    }`}
-                                >
-                                    {inv.status}
-                                </span>
-                                {inv.status === 'pending' && (
-                                    <button
-                                        onClick={() => markAsPaid(inv.id)}
-                                        className="flex items-center gap-1.5 px-3.5 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-[10px] text-[12px] font-bold text-[#64748B] ml-1.5 transition-all hover:border-[#10b981] hover:text-[#10b981] hover:bg-[#10b981]/10 shrink-0"
+                                <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-2.5 md:gap-3">
+                                    <span className="shrink-0 text-[15px] font-semibold tabular-nums text-[#1E293B] sm:mr-1 md:mr-2">
+                                        {inr(inv.amount)}
+                                    </span>
+                                    <span
+                                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
+                                            inv.status === 'paid'
+                                                ? 'bg-[#f0fdf4] text-[#16a34a] border-[#dcfce7]'
+                                                : 'bg-[#fffbeb] text-[#d97706] border-[#fde68a]'
+                                        }`}
                                     >
-                                        <CheckCircle2 size={14} /> Mark Paid
+                                        {inv.status}
+                                    </span>
+                                    {inv.status === 'pending' && (
+                                        <button
+                                            type="button"
+                                            onClick={() => markAsPaid(inv.id)}
+                                            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#64748B] transition-colors hover:border-[#10b981] hover:bg-[#f0fdf4] hover:text-[#059669]"
+                                        >
+                                            <CheckCircle2 size={14} /> <span className="hidden sm:inline">Mark Paid</span><span className="sm:hidden">Paid</span>
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => openPreview(inv.id)}
+                                        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#64748B] transition-colors hover:border-[#1a6b8a] hover:bg-[#f0f9fb] hover:text-[#1a6b8a]"
+                                    >
+                                        <Eye size={14} /> View
                                     </button>
-                                )}
-                                <button
-                                    onClick={() => openPreview(inv.id)}
-                                    className="flex items-center gap-1.5 px-3.5 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-[10px] text-[12px] font-bold text-[#64748B] ml-1.5 transition-all hover:border-[#1a6b8a] hover:text-[#1a6b8a] hover:bg-[#1a6b8a]/5 shrink-0"
-                                >
-                                    <Eye size={14} /> View
-                                </button>
+                                </div>
                             </div>
                         ))
                     )}
@@ -553,8 +572,8 @@ const BillingPage = () => {
 
             {/* PREVIEW MODAL */}
             {previewHtml && (
-                <div className="fixed inset-0 bg-slate-900/40 z-[250] flex items-center justify-center p-5">
-                    <div className="bg-white rounded-[24px] w-full max-w-[800px] flex flex-col h-[90vh] shadow-[0_24px_48px_-12px_rgba(0,0,0,0.18)] animate-fade-in-up">
+                <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-900/40 p-3 sm:p-5">
+                    <div className="flex h-[min(90dvh,100svh)] w-full min-h-0 max-h-[100dvh] max-w-[800px] flex-col overflow-hidden rounded-[20px] bg-white shadow-[0_24px_48px_-12px_rgba(0,0,0,0.18)] animate-fade-in-up sm:rounded-[24px]">
                         <div className="p-4 px-6 flex items-center justify-between shrink-0 bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5] rounded-t-[24px]">
                             <div>
                                 <h2 className="text-white text-[16px] font-black tracking-[-0.3px]">Invoice Preview</h2>
@@ -583,8 +602,8 @@ const BillingPage = () => {
 
             {/* MODAL */}
             {isModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/45 z-[100] flex items-center justify-center p-5">
-                    <div className="bg-white rounded-[24px] w-full max-w-[620px] flex flex-col overflow-hidden max-h-[90vh]">
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-3 sm:p-5">
+                    <div className="flex max-h-[min(90dvh,100svh)] w-full max-w-[620px] min-h-0 flex-col overflow-hidden rounded-[20px] bg-white sm:rounded-[24px]">
                         
                         <div className="p-[22px] px-[28px] flex items-start justify-between shrink-0 bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5]">
                             <div>
@@ -769,6 +788,7 @@ const BillingPage = () => {
                     </div>
                 </div>
             )}
+            </div>
         </div>
     );
 };

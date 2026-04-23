@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import { getPatientList } from '../patients/mockPatientStore';
 import { matchesMultiWordQuery } from '../../utils/textSearch';
 import { parseRecordDate, isDateInExportRange, exportRangeLabel } from '../../utils/exportDateRange';
+import { formatDateDisplay } from '../../utils/dateDisplay';
 import ReportExportModal from '../reports/components/ReportExportModal';
 import ReportPreviewModal from '../reports/components/ReportPreviewModal';
 
@@ -34,13 +35,14 @@ const sectionOrder = ['Prescription', 'Report', 'Follow-up', 'Billing', 'Referra
 const LOGO_PRIMARY = [26, 107, 138];
 const LOGO_ACCENT = [42, 181, 181];
 const LOGO_LIGHT = [232, 245, 249];
+const CLINIC_TITLE = 'Medoho';
+const CLINIC_SUBTITLE = 'City Care Multispeciality';
+const CLINIC_ADDRESS = 'Sector 12, Ahmedabad, Gujarat, 380015';
+const CLINIC_CONTACT = 'Contact: +91 9876543210';
 const formatDateHeading = (value) => {
   const d = parseRecordDate(value);
   if (!d) return '-';
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const year = d.getFullYear();
-  return `${day}-${month}-${year}`;
+  return formatDateDisplay(d);
 };
 const toDownloadableHref = (url) => {
   const src = String(url || '');
@@ -67,6 +69,90 @@ const formatFileMeta = (fileLike, fallbackSize = '-') => {
   const type = fileLike?.type || fileLike?.mimeType || fileLike?.contentType || 'File';
   const size = fileLike?.size || fileLike?.fileSize || fallbackSize;
   return `${type} · ${size}`;
+};
+const BILLING_PAYMENT_MODE_LABELS = {
+  cash: 'Cash',
+  card: 'Card / Debit / Credit',
+  upi: 'UPI / Online',
+  split: 'Split Payment',
+};
+const getBillingPaymentModeLabel = (bill) => {
+  const raw = String(bill?.paymentMode || bill?.mode || bill?.payLabel || bill?.payMode || 'Cash').trim();
+  const key = raw.toLowerCase();
+  if (BILLING_PAYMENT_MODE_LABELS[key]) return BILLING_PAYMENT_MODE_LABELS[key];
+  if (key.includes('split')) return 'Split Payment';
+  return raw || 'Cash';
+};
+const normalizeBillingItems = (bill) => {
+  const items = asArray(bill?.items);
+  if (items.length) {
+    return items.map((it) => ({
+      type: it?.type || it?.feeType || it?.name || 'Service Charge',
+      description: it?.desc || it?.description || it?.note || '-',
+      amount: Number(it?.price ?? it?.amount ?? 0) || 0,
+    }));
+  }
+  const fees = asArray(bill?.fees);
+  if (fees.length) {
+    return fees.map((f) => ({
+      type: f?.t || 'Service Charge',
+      description: f?.d || '-',
+      amount: Number(f?.a ?? 0) || 0,
+    }));
+  }
+  return [
+    {
+      type: bill?.title || 'Consultation Fee',
+      description: bill?.description || '-',
+      amount: Number(bill?.total || 0) || 0,
+    },
+  ];
+};
+const normalizeBillingSplitRows = (bill) => {
+  const toAmount = (v) => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    if (typeof v === 'string') {
+      const cleaned = v.replace(/[^\d.-]/g, '');
+      const parsed = Number(cleaned);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  };
+  const split = bill?.paySplits || bill?.splits || bill?.splitPayment;
+  if (split && typeof split === 'object' && !Array.isArray(split)) {
+    const rows = [
+      { key: 'cash', label: 'Cash', icon: '💵', amount: toAmount(split.cash) },
+      { key: 'upi', label: 'UPI', icon: '📱', amount: toAmount(split.upi) },
+      { key: 'card', label: 'Card', icon: '💳', amount: toAmount(split.card) },
+    ];
+    return rows.filter((r) => r.amount > 0);
+  }
+
+  const splitPayments = Array.isArray(bill?.splitPayments) ? bill.splitPayments : [];
+  if (splitPayments.length > 0) {
+    return splitPayments
+      .map((row, idx) => {
+        const modeRaw = String(row?.mode || row?.type || '').trim().toLowerCase();
+        const key = modeRaw.includes('upi')
+          ? 'upi'
+          : modeRaw.includes('card')
+            ? 'card'
+            : modeRaw.includes('cash')
+              ? 'cash'
+              : `other-${idx}`;
+        const label = key === 'upi' ? 'UPI' : key === 'card' ? 'Card' : key === 'cash' ? 'Cash' : String(row?.mode || 'Other');
+        const icon = key === 'upi' ? '📱' : key === 'card' ? '💳' : key === 'cash' ? '💵' : '💠';
+        return { key, label, icon, amount: toAmount(row?.amount) };
+      })
+      .filter((r) => r.amount > 0);
+  }
+
+  return [];
+};
+const resolveBillingTotal = (bill, items) => {
+  const explicit = Number(bill?.total ?? bill?.amount);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  return items.reduce((sum, it) => sum + (Number(it?.amount) || 0), 0);
 };
 const pickDocumentLink = (record) =>
   toDownloadableHref(
@@ -322,40 +408,295 @@ const HistoryPage = () => {
       }
     };
 
-    drawHeaderGradient(doc, 0, 0, pageW, 30);
-    doc.setFillColor(...LOGO_ACCENT);
-    doc.rect(0, 30, pageW, 2.2, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(18);
-    doc.text('HISTORY DOCUMENT', margin, 13);
-    doc.setFontSize(11);
-    doc.text('Medoho Health Clinic', margin, 20);
-    doc.text(`Patient: ${patient.name} (${patient.id})`, margin, 26);
-
-    y = 36;
-    doc.setTextColor(30, 41, 59);
-    doc.setFontSize(11);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`Category: ${categoryLabel}`, margin, y);
-    doc.text(`Time Range: ${rangeLabel}`, margin + 70, y);
-    doc.text(`Total Records: ${totalRecords}`, margin + 140, y);
-    y += 8;
-    let rowCount = 0;
-    sortedDateKeys.forEach((dateKey) => {
-      ensureSpace(12);
-      doc.setFillColor(...LOGO_PRIMARY);
-      doc.rect(margin, y, pageW - margin * 2, 8, 'F');
+    const hasPrescriptionRecord = records.some((r) => r?.type === 'Prescription');
+    const hasReportRecord = records.some((r) => r?.type === 'Report');
+    const prescriptionOnlyExport = hasPrescriptionRecord && records.every((r) => r?.type === 'Prescription');
+    const useSplitHeader = hasPrescriptionRecord || hasReportRecord;
+    if (useSplitHeader) {
+      const bannerY = 6;
+      const bannerH = 36;
+      const dividerX = margin + (pageW - margin * 2) * 0.58;
+      const rightEdgeX = pageW - margin;
+      drawHeaderGradient(doc, 0, bannerY, pageW, bannerH);
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.text(`Date: ${formatDateHeading(dateKey)}`, margin + 3, y + 5.4);
-      y += 10;
+      doc.setFontSize(16);
+      doc.text(CLINIC_TITLE, margin, bannerY + 8.5);
+      doc.setFontSize(10.5);
+      doc.text(CLINIC_SUBTITLE, margin, bannerY + 14);
+      doc.setFontSize(8);
+      doc.text(CLINIC_ADDRESS, margin, bannerY + 19.6);
+      doc.text(CLINIC_CONTACT, margin, bannerY + 24.8);
+      doc.setDrawColor(170, 226, 231);
+      doc.setLineWidth(0.45);
+      doc.line(dividerX, bannerY + 5, dividerX, bannerY + bannerH - 5);
 
-      sectionOrder.forEach((section) => {
-        const sectionRows = groupedByDate[dateKey].filter((r) => r.type === section);
-        if (!sectionRows.length) return;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.8);
+      doc.text('Patient Details', rightEdgeX, bannerY + 8.6, { align: 'right' });
+      doc.setFontSize(11.2);
+      doc.text(`Name: ${patient?.name || '-'}`, rightEdgeX, bannerY + 14.6, { align: 'right' });
+      doc.setFontSize(8.8);
+      doc.text(`Age / Gender: ${patient?.age ?? '-'} / ${patient?.gender || '-'}`, rightEdgeX, bannerY + 20, { align: 'right' });
+      doc.text(`Phone: ${patient?.phone || '-'}`, rightEdgeX, bannerY + 24.8, { align: 'right' });
+      doc.text(`Patient ID: ${patient?.id || '-'}`, rightEdgeX, bannerY + 29.6, { align: 'right' });
+      doc.setDrawColor(87, 189, 199);
+      doc.setLineWidth(0.35);
+      doc.line(margin, bannerY + bannerH - 3, pageW - margin, bannerY + bannerH - 3);
+      y = bannerY + bannerH + 5;
+    } else {
+      drawHeaderGradient(doc, 0, 0, pageW, 30);
+      doc.setFillColor(...LOGO_ACCENT);
+      doc.rect(0, 30, pageW, 2.2, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(18);
+      doc.text('HISTORY DOCUMENT', margin, 13);
+      doc.setFontSize(11);
+      doc.text('Medoho Health Clinic', margin, 20);
+      doc.text(`Patient: ${patient.name} (${patient.id})`, margin, 26);
+      y = 36;
+    }
+    y += 2;
+    let rowCount = 0;
+    const renderPrescriptionCard = (record) => {
+      const rx = record?.source || {};
+      const cardW = pageW - margin * 2;
+      const cardX = margin;
+      const topH = 10;
+      const metaH = 3;
+      const tableHeadH = 6;
+      const medicines = asArray(rx.medicines);
+      const rows = medicines.length
+        ? medicines
+        : [{ name: '—', dose: '—', quantity: '—', frequency: '—', duration: '—', instruction: '—' }];
+      const rowH = 6;
+      const bottomPad = 2;
+      const cardH = topH + metaH + tableHeadH + rows.length * rowH + bottomPad;
 
+      ensureSpace(cardH + 3);
+
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.rect(cardX, y, cardW, cardH, 'FD');
+
+      const dateLabel = formatDateDisplay(record?.date) || '-';
+      const doctorNameRaw = (rx.doctorName || patient?.doctorName || 'Doctor').trim() || 'Doctor';
+      const doctorName = /^dr\.?\s/i.test(doctorNameRaw) ? doctorNameRaw : `Dr. ${doctorNameRaw}`;
+      doc.setFillColor(...LOGO_PRIMARY);
+      doc.rect(cardX, y, cardW, topH, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      const doctorText = doc.splitTextToSize(doctorName, Math.max(40, cardW - 48))[0] || doctorName;
+      doc.text(doctorText, cardX + 3, y + 6.2);
+      doc.setFontSize(8);
+      doc.text(dateLabel, cardX + cardW - 3, y + 6.2, { align: 'right' });
+
+      const tableY = y + topH + metaH;
+      const innerX = cardX + 2;
+      const innerW = cardW - 4;
+      const colW = [7, 30, 17, 11, 24, 18, innerW - (7 + 30 + 17 + 11 + 24 + 18)];
+      const columns = ['#', 'MEDICINE', 'DOSAGE', 'QTY', 'FREQUENCY', 'DURATION', 'INSTRUCTIONS'];
+
+      doc.setFillColor(232, 245, 249);
+      doc.rect(innerX, tableY, innerW, tableHeadH, 'F');
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+
+      let cx = innerX + 1.2;
+      columns.forEach((header, idx) => {
+        doc.text(header, cx, tableY + 4.2);
+        cx += colW[idx];
+      });
+
+      const oneLine = (text, maxW) => {
+        const lines = doc.splitTextToSize(String(text || '—'), Math.max(1, maxW - 1.5));
+        return lines[0] || '—';
+      };
+
+      rows.forEach((m, idx) => {
+        const rowY = tableY + tableHeadH + idx * rowH;
+        if (idx % 2 === 0) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(innerX, rowY, innerW, rowH, 'F');
+        }
+        doc.setTextColor(30, 41, 59);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+
+        const qty = m?.quantity ?? m?.qty ?? '1';
+        const values = [
+          String(idx + 1),
+          oneLine(m?.name || '—', colW[1]),
+          oneLine(m?.dose || m?.dosage || '—', colW[2]),
+          oneLine(qty, colW[3]),
+          oneLine(m?.frequency || '—', colW[4]),
+          oneLine(m?.duration || '—', colW[5]),
+          oneLine(m?.instruction || m?.instructions || '—', colW[6]),
+        ];
+
+        let vx = innerX + 1.2;
+        values.forEach((val, vIdx) => {
+          doc.text(val, vx, rowY + 4.1);
+          vx += colW[vIdx];
+        });
+      });
+
+      y += cardH + 3;
+    };
+    const renderReportCard = (record) => {
+      const report = record?.source || {};
+      const cardW = pageW - margin * 2;
+      const cardX = margin;
+      const topH = 10;
+      const metaH = 13;
+      const tableHeadH = 6;
+      const files = Array.isArray(record?.reportFiles) && record.reportFiles.length
+        ? record.reportFiles
+        : [
+            {
+              title: record?.linkLabel || record?.title || report?.name || report?.id || 'Report file',
+              link: record?.link || '',
+            },
+          ];
+      const rowH = 6;
+      const bottomPad = 2;
+      const previewCandidates = [
+        report?.preview,
+        ...(Array.isArray(report?.images) ? report.images : []),
+        ...files.map((f) => f?.link),
+      ]
+        .filter((v) => typeof v === 'string' && v.startsWith('data:image/'))
+        .filter((v, idx, arr) => arr.indexOf(v) === idx);
+      const previewImages = previewCandidates.slice(0, 2);
+      const previewBlockH = previewImages.length ? 34 : 0;
+      const cardH = topH + metaH + tableHeadH + files.length * rowH + previewBlockH + bottomPad;
+
+      ensureSpace(cardH + 3);
+
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.rect(cardX, y, cardW, cardH, 'FD');
+
+      const reportTitle = String(record?.title || report?.name || report?.id || 'Report');
+      const reportDate = formatDateDisplay(record?.date) || '-';
+      const doctorRaw = (
+        report?.doctorName ||
+        report?.consultedDoctorName ||
+        report?.createdByDoctor ||
+        patient?.doctorName ||
+        '-'
+      ).trim() || '-';
+      const doctorName = doctorRaw === '-' ? '-' : (/^dr\.?\s/i.test(doctorRaw) ? doctorRaw : `Dr. ${doctorRaw}`);
+
+      doc.setFillColor(...LOGO_PRIMARY);
+      doc.rect(cardX, y, cardW, topH, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      const headText = doc.splitTextToSize(`${doctorName} — ${reportTitle}`, Math.max(45, cardW - 48))[0] || doctorName;
+      doc.text(headText, cardX + 3, y + 6.2);
+      doc.setFontSize(8);
+      doc.text(reportDate, cardX + cardW - 3, y + 6.2, { align: 'right' });
+
+      const metaY = y + topH + 4;
+      doc.setTextColor(30, 41, 59);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.text(`Type: ${report?.type || 'Clinical'}`, cardX + 3, metaY);
+      doc.text(`Report ID: ${report?.id || '-'}`, cardX + 3, metaY + 4.6);
+      doc.text(`${doctorName}`, cardX + cardW - 3, metaY, { align: 'right' });
+      doc.text(`Date: ${reportDate}`, cardX + cardW - 3, metaY + 4.6, { align: 'right' });
+
+      const tableY = y + topH + metaH;
+      const innerX = cardX + 2;
+      const innerW = cardW - 4;
+      const colW = [8, innerW - 26, 18];
+
+      doc.setFillColor(232, 245, 249);
+      doc.rect(innerX, tableY, innerW, tableHeadH, 'F');
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+      doc.text('#', innerX + 1.2, tableY + 4.2);
+      doc.text('REPORT FILE', innerX + colW[0] + 1.2, tableY + 4.2);
+      doc.text('ACTION', innerX + colW[0] + colW[1] + 1.2, tableY + 4.2);
+
+      const oneLine = (text, maxW) => {
+        const lines = doc.splitTextToSize(String(text || '—'), Math.max(1, maxW - 1.5));
+        return lines[0] || '—';
+      };
+
+      files.forEach((file, idx) => {
+        const rowY = tableY + tableHeadH + idx * rowH;
+        if (idx % 2 === 0) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(innerX, rowY, innerW, rowH, 'F');
+        }
+        doc.setTextColor(30, 41, 59);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+        doc.text(String(idx + 1), innerX + 1.2, rowY + 4.1);
+        const fileTitle = oneLine(file?.title || 'Report file', colW[1]);
+        doc.text(fileTitle, innerX + colW[0] + 1.2, rowY + 4.1);
+        const actionX = innerX + colW[0] + colW[1] + 1.2;
+        if (file?.link) {
+          doc.setTextColor(...LOGO_ACCENT);
+          doc.textWithLink('View/Zoom', actionX, rowY + 4.1, { url: toAbsolutePdfLinkUrl(file.link) });
+        } else {
+          doc.setTextColor(100, 116, 139);
+          doc.text('No file', actionX, rowY + 4.1);
+        }
+      });
+
+      if (previewImages.length) {
+        const previewY = tableY + tableHeadH + files.length * rowH + 2;
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.text('File Preview', innerX + 1.2, previewY + 3.6);
+        const imgTop = previewY + 5;
+        const imgGap = 3;
+        const imgW = (innerW - imgGap * (previewImages.length - 1)) / previewImages.length;
+        const imgH = 26;
+        previewImages.forEach((src, idx) => {
+          const imgX = innerX + idx * (imgW + imgGap);
+          doc.setDrawColor(226, 232, 240);
+          doc.rect(imgX, imgTop, imgW, imgH);
+          try {
+            const format = src.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+            doc.addImage(src, format, imgX + 0.6, imgTop + 0.6, imgW - 1.2, imgH - 1.2, undefined, 'FAST');
+          } catch {
+            doc.setTextColor(100, 116, 139);
+            doc.setFontSize(6.5);
+            doc.text('Preview unavailable', imgX + 1.4, imgTop + imgH / 2);
+          }
+        });
+      }
+
+      y += cardH + 3;
+    };
+
+    const pageSplitSections = new Set(['Prescription', 'Report', 'Billing']);
+    let renderedSplitSectionCount = 0;
+    sectionOrder.forEach((section) => {
+      const dateBuckets = sortedDateKeys
+        .map((dateKey) => ({
+          dateKey,
+          rows: groupedByDate[dateKey].filter((r) => r.type === section),
+        }))
+        .filter((b) => b.rows.length > 0);
+      if (!dateBuckets.length) return;
+
+      if (pageSplitSections.has(section) && renderedSplitSectionCount > 0) {
+        doc.addPage();
+        y = 16;
+      }
+      if (pageSplitSections.has(section)) renderedSplitSectionCount += 1;
+
+      if (!prescriptionOnlyExport) {
         ensureSpace(9);
         doc.setFillColor(...LOGO_LIGHT);
         doc.rect(margin, y - 0.5, pageW - margin * 2, 6, 'F');
@@ -364,8 +705,31 @@ const HistoryPage = () => {
         doc.setFontSize(9.5);
         doc.text(section === 'Report' ? 'Reports' : section, margin + 2.5, y + 3.5);
         y += 8;
+      }
 
-        sectionRows.forEach((r) => {
+      dateBuckets.forEach(({ dateKey, rows }) => {
+        if (!prescriptionOnlyExport) {
+          ensureSpace(12);
+          doc.setFillColor(...LOGO_PRIMARY);
+          doc.rect(margin, y, pageW - margin * 2, 8, 'F');
+          doc.setTextColor(255, 255, 255);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10);
+          doc.text(`Date: ${formatDateHeading(dateKey)}`, margin + 3, y + 5.4);
+          y += 10;
+        }
+
+        rows.forEach((r) => {
+          if (section === 'Prescription' && r.source) {
+            rowCount += 1;
+            renderPrescriptionCard(r);
+            return;
+          }
+          if (section === 'Report') {
+            rowCount += 1;
+            renderReportCard(r);
+            return;
+          }
           rowCount += 1;
           const titleText = String(r.linkLabel || r.title || '-');
           const titleLines = doc.splitTextToSize(titleText, 65);
@@ -395,9 +759,8 @@ const HistoryPage = () => {
           doc.text(detailLines, margin + 80, y);
           y += lineCount * 4 + 1;
         });
+        y += 3;
       });
-
-      y += 3;
     });
 
     ensureSpace(16);
@@ -440,31 +803,21 @@ const HistoryPage = () => {
           date: pr.date || '-',
           title: pr.id || 'Prescription',
           details: `${pr.doctorName || 'Doctor'} · Medicines: ${medicineNames || 'N/A'}`,
+          source: pr,
         });
       });
     }
     if (allowedTypes.includes('Report')) {
       (patient.reports || []).forEach((r) => {
         const fileEntries = extractReportFileEntries(r);
-        if (fileEntries.length === 0) {
-          sourceRows.push({
-            type: 'Report',
-            date: r.date || '-',
-            title: r.name || r.id || 'Report',
-            details: `${r.type || 'Clinical'} · ${r.size || '-'}`,
-          });
-          return;
-        }
-        fileEntries.forEach((entry) =>
-          sourceRows.push({
-            type: 'Report',
-            date: r.date || '-',
-            title: entry.title,
-            details: entry.details,
-            link: entry.link,
-            linkLabel: entry.linkLabel,
-          })
-        );
+        sourceRows.push({
+          type: 'Report',
+          date: r.date || '-',
+          title: r.name || r.id || 'Report',
+          details: `${r.type || 'Clinical'} · ${r.size || '-'}`,
+          source: r,
+          reportFiles: fileEntries,
+        });
       });
     }
     if (allowedTypes.includes('Follow-up')) {
@@ -594,8 +947,8 @@ const HistoryPage = () => {
       `Prescription: ${rx.id || 'RX'}`,
       `Patient: ${previewPrescription.patient?.name || '-'}`,
       `Patient ID: ${previewPrescription.patient?.id || '-'}`,
-      `Date: ${rx.date || '-'}`,
-      `Doctor: ${rx.doctorName || 'Dr. Practitioner'}`,
+      `Date: ${formatDateDisplay(rx.date) || '-'}`,
+      `Doctor: ${(rx.doctorName || previewPrescription.patient?.doctorName || '').trim() || '—'}`,
       `Diagnosis: ${rx.diagnosis || '-'}`,
       '',
       'Medicines:',
@@ -610,6 +963,206 @@ const HistoryPage = () => {
     a.download = `${rx.id || 'Prescription'}_${previewPrescription.patient?.id || 'Patient'}.txt`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+  const downloadPreviewBillingPdf = () => {
+    if (!previewBilling?.bill) return;
+    const bill = previewBilling.bill || {};
+    const patient = previewBilling.patient || {};
+    const items = normalizeBillingItems(bill);
+    const totalAmount = resolveBillingTotal(bill, items);
+    const splitRows = normalizeBillingSplitRows(bill);
+    const paymentModeLabel = getBillingPaymentModeLabel(bill);
+    const showSplitBreakdown = paymentModeLabel.toLowerCase().includes('split') && splitRows.length > 0;
+    const invoiceDate = formatDateDisplay(bill?.date) || '-';
+    const attendingDoctor = (
+      bill?.doctorName ||
+      bill?.attendingDoctor ||
+      bill?.doctor ||
+      patient?.doctorName ||
+      patient?.consultingDoctor ||
+      ''
+    ).trim() || '—';
+
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const margin = 8;
+    let y = 0;
+
+    drawHeaderGradient(doc, 0, 0, pageW, 44);
+    doc.setFillColor(...LOGO_ACCENT);
+    doc.rect(0, 0, pageW, 1.2, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text(CLINIC_TITLE, margin + 4, 12);
+    doc.setFontSize(7.6);
+    doc.text('Medoho Health Clinic', margin + 4, 17);
+    doc.text(CLINIC_ADDRESS, margin + 4, 21.5);
+    doc.text(CLINIC_CONTACT, margin + 4, 26);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text('INVOICE', pageW - margin, 12, { align: 'right' });
+    doc.setFontSize(8);
+    doc.text(bill?.id || 'INV-0000', pageW - margin, 17, { align: 'right' });
+    const statusLabel = String(bill?.status || 'Pending').toUpperCase();
+    doc.setFillColor(236, 253, 245);
+    doc.roundedRect(pageW - margin - 23, 20, 23, 6.3, 3, 3, 'F');
+    doc.setTextColor(5, 150, 105);
+    doc.setFontSize(7.3);
+    doc.text(statusLabel, pageW - margin - 11.5, 24.3, { align: 'center' });
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.4);
+    doc.text('INVOICE DATE', margin + 4, 33);
+    doc.text('ATTENDING DOCTOR', margin + 52, 33);
+    doc.text('DEPARTMENT', margin + 92, 33);
+    doc.setFontSize(7.2);
+    doc.text(invoiceDate, margin + 4, 37.4);
+    doc.text(attendingDoctor, margin + 52, 37.4);
+    doc.text(patient?.department || '-', margin + 92, 37.4);
+
+    y = 52;
+    doc.setTextColor(30, 41, 59);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(margin + 4, y, 90, 37, 4, 4, 'FD');
+    doc.roundedRect(pageW - margin - 94, y, 90, 37, 4, 4, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text('PATIENT INFORMATION', margin + 8, y + 6);
+    doc.text('BILLING SUMMARY', pageW - margin - 90, y + 6);
+
+    doc.setFontSize(7.6);
+    doc.setTextColor(30, 41, 59);
+    const leftRows = [
+      ['Name', patient?.name || '-'],
+      ['Patient ID', patient?.id || '-'],
+      ['Age', patient?.age ?? '-'],
+      ['Gender', patient?.gender || '-'],
+      ['Phone', patient?.phone || '-'],
+    ];
+    leftRows.forEach(([k, v], idx) => {
+      const ry = y + 11 + idx * 5;
+      doc.setTextColor(100, 116, 139);
+      doc.text(k, margin + 8, ry);
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(v), margin + 64, ry, { align: 'right' });
+    });
+
+    const rightRows = [
+      ['Invoice No.', bill?.id || '-'],
+      ['Issue Date', invoiceDate],
+      ['Status', bill?.status || 'Pending'],
+      ['Payment via', paymentModeLabel],
+      ['Total', `₹${Number(totalAmount || 0).toLocaleString('en-IN')}`],
+    ];
+    rightRows.forEach(([k, v], idx) => {
+      const ry = y + 11 + idx * 5;
+      doc.setTextColor(100, 116, 139);
+      doc.text(k, pageW - margin - 90, ry);
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(v), pageW - margin - 8, ry, { align: 'right' });
+    });
+
+    y += 44;
+    doc.setTextColor(100, 116, 139);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text('FEE BREAKDOWN', margin + 4, y);
+    y += 3;
+
+    const tx = margin + 4;
+    const tw = pageW - (margin + 4) * 2;
+    const cw = [8, 42, tw - (8 + 42 + 34), 34];
+    doc.setFillColor(...LOGO_PRIMARY);
+    doc.roundedRect(tx, y, tw, 8, 3, 3, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(7.2);
+    doc.text('#', tx + 4, y + 5.3);
+    doc.text('FEE TYPE', tx + cw[0] + 3, y + 5.3);
+    doc.text('DESCRIPTION', tx + cw[0] + cw[1] + 3, y + 5.3);
+    doc.text('AMOUNT', tx + tw - 3, y + 5.3, { align: 'right' });
+    y += 8;
+
+    items.forEach((item, idx) => {
+      if (idx % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(tx, y, tw, 8, 'F');
+      }
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.3);
+      doc.text(String(idx + 1), tx + 4, y + 5.2);
+      doc.text(String(item?.type || 'Service'), tx + cw[0] + 3, y + 5.2);
+      doc.setFont('helvetica', 'normal');
+      doc.text(String(item?.description || '-'), tx + cw[0] + cw[1] + 3, y + 5.2);
+      doc.setFont('helvetica', 'bold');
+      doc.text(`₹${Number(item?.amount || 0).toLocaleString('en-IN')}`, tx + tw - 3, y + 5.2, { align: 'right' });
+      y += 8;
+    });
+
+    doc.setFillColor(...LOGO_ACCENT);
+    doc.rect(tx, y, tw, 8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(8.5);
+    doc.text('Total Amount', tx + 4, y + 5.4);
+    doc.text(`₹${Number(totalAmount || 0).toLocaleString('en-IN')}`, tx + tw - 3, y + 5.4, { align: 'right' });
+    y += 13;
+
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(167, 243, 208);
+    doc.roundedRect(tx, y, tw, 17, 4, 4, 'FD');
+    doc.setTextColor(4, 120, 87);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.text('PAYMENT MODE', tx + 4, y + 5.2);
+    doc.setFontSize(11);
+    doc.text(paymentModeLabel, tx + 4, y + 10.8);
+    doc.setFontSize(7);
+    doc.text('Amount Paid', tx + tw - 3, y + 5.2, { align: 'right' });
+    doc.setFontSize(13);
+    doc.text(`₹${Number(totalAmount || 0).toLocaleString('en-IN')}`, tx + tw - 3, y + 11.5, { align: 'right' });
+    y += 21;
+
+    if (showSplitBreakdown) {
+      doc.setFillColor(240, 249, 255);
+      doc.setDrawColor(186, 230, 253);
+      const splitH = 12 + (splitRows.length > 2 ? 18 : 12);
+      doc.roundedRect(tx, y, tw, splitH, 4, 4, 'FD');
+      doc.setTextColor(2, 132, 199);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7);
+      doc.text('SPLIT PAYMENT BREAKDOWN', tx + 4, y + 6);
+      const cardsY = y + 9;
+      const cols = Math.min(3, splitRows.length);
+      const gap = 3;
+      const cardW = (tw - gap * (cols + 1)) / cols;
+      splitRows.forEach((row, idx) => {
+        const cx = tx + gap + (idx % cols) * (cardW + gap);
+        const cy = cardsY + Math.floor(idx / cols) * 14;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(191, 219, 254);
+        doc.roundedRect(cx, cy, cardW, 11.5, 2, 2, 'FD');
+        doc.setTextColor(30, 64, 175);
+        doc.setFontSize(7);
+        doc.text(row.label, cx + cardW / 2, cy + 4.2, { align: 'center' });
+        doc.setTextColor(15, 23, 42);
+        doc.setFontSize(8.5);
+        doc.text(`₹${Number(row.amount || 0).toLocaleString('en-IN')}`, cx + cardW / 2, cy + 8.8, { align: 'center' });
+      });
+    }
+
+    doc.setTextColor(...LOGO_PRIMARY);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.text('Powered by Medoho', pageW / 2, pageH - 6, { align: 'center' });
+    const fileName = `Invoice_${bill?.id || patient?.id || 'Preview'}_${new Date().toISOString().split('T')[0]}.pdf`;
+    doc.save(fileName);
   };
 
   return (
@@ -692,7 +1245,7 @@ const HistoryPage = () => {
                     <h3 className="text-[17px] font-black text-[#1E293B] leading-tight">{p.name}</h3>
                     <p className="text-[12px] font-bold text-[#64748B] mt-1">{p.id} · {p.age}Y · {p.gender}</p>
                     <p className="text-[12px] font-semibold text-[#94A3B8] mt-1 truncate">
-                      {p.department} · {p.phone} · Joined {p.joinDate}
+                      {p.department} · {p.phone} · Joined {formatDateDisplay(p.joinDate) || p.joinDate}
                     </p>
                     <div className="flex flex-wrap items-center gap-2 mt-2 w-full">
                       <span
@@ -813,7 +1366,7 @@ const HistoryPage = () => {
                         {r.type}
                       </span>
                       <span className="text-[11px] font-bold text-[#64748B] inline-flex items-center gap-1">
-                        <Calendar size={11} /> {r.date}
+                        <Calendar size={11} /> {formatDateDisplay(r.date) || r.date}
                       </span>
                       </div>
                       {r.type === 'Prescription' && r.source ? (
@@ -935,7 +1488,7 @@ const HistoryPage = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
                   <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Date</p>
-                  <p className="text-sm font-black text-[#1E293B]">{previewFollowUp.followUp?.date || previewFollowUp.followUp?.followUpDate || '-'}</p>
+                  <p className="text-sm font-black text-[#1E293B]">{formatDateDisplay(previewFollowUp.followUp?.date || previewFollowUp.followUp?.followUpDate) || '-'}</p>
                 </div>
                 <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
                   <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Status</p>
@@ -983,7 +1536,7 @@ const HistoryPage = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
                   <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Date</p>
-                  <p className="text-sm font-black text-[#1E293B]">{previewReferral.referral?.date || '-'}</p>
+                  <p className="text-sm font-black text-[#1E293B]">{formatDateDisplay(previewReferral.referral?.date) || '-'}</p>
                 </div>
                 <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
                   <p className="text-[10px] font-black uppercase tracking-widest text-[#94A3B8] mb-1.5">Referred To</p>
@@ -1008,7 +1561,23 @@ const HistoryPage = () => {
           </div>
         </div>
       )}
-      {previewBilling && (
+      {previewBilling &&
+        (() => {
+          const bill = previewBilling.bill || {};
+          const attendingDoctor = (
+            bill?.doctorName ||
+            bill?.attendingDoctor ||
+            bill?.doctor ||
+            previewBilling.patient?.doctorName ||
+            previewBilling.patient?.consultingDoctor ||
+            ''
+          ).trim() || '—';
+          const paymentModeLabel = getBillingPaymentModeLabel(bill);
+          const lineItems = normalizeBillingItems(bill);
+          const totalAmount = resolveBillingTotal(bill, lineItems);
+          const splitRows = normalizeBillingSplitRows(bill);
+          const showSplitBreakdown = paymentModeLabel.toLowerCase().includes('split') && splitRows.length > 0;
+          return (
         <div className="fixed inset-0 z-[300] bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="relative w-full max-w-[800px] max-h-[92vh] overflow-hidden rounded-[24px] shadow-2xl border border-[#E2E8F0] flex flex-col bg-white">
             <div className="p-4 px-6 flex items-center justify-between shrink-0 bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5] rounded-t-[24px] gap-4">
@@ -1047,11 +1616,11 @@ const HistoryPage = () => {
                 <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div>
                     <p className="text-cyan-100 uppercase tracking-wider font-black">Invoice Date</p>
-                    <p className="font-black mt-1">{previewBilling.bill?.date || '-'}</p>
+                    <p className="font-black mt-1">{formatDateDisplay(previewBilling.bill?.date) || '-'}</p>
                   </div>
                   <div>
                     <p className="text-cyan-100 uppercase tracking-wider font-black">Attending Doctor</p>
-                    <p className="font-black mt-1">{previewBilling.patient?.doctorName || 'Dr. Assigned'}</p>
+                    <p className="font-black mt-1">{attendingDoctor}</p>
                   </div>
                   <div>
                     <p className="text-cyan-100 uppercase tracking-wider font-black">Department</p>
@@ -1076,10 +1645,10 @@ const HistoryPage = () => {
                   <p className="text-[11px] font-black uppercase tracking-widest text-[#64748B] mb-3">Billing Summary</p>
                   <div className="space-y-2 text-sm">
                     <p className="flex justify-between gap-4"><span className="text-[#64748B]">Invoice No.</span><span className="font-black text-[#0F172A]">{previewBilling.bill?.id || '-'}</span></p>
-                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Issue Date</span><span className="font-black text-[#0F172A]">{previewBilling.bill?.date || '-'}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Issue Date</span><span className="font-black text-[#0F172A]">{formatDateDisplay(previewBilling.bill?.date) || '-'}</span></p>
                     <p className="flex justify-between gap-4"><span className="text-[#64748B]">Status</span><span className="font-black text-emerald-700">{previewBilling.bill?.status || 'Pending'}</span></p>
-                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Payment via</span><span className="font-black text-[#0F172A]">{previewBilling.bill?.paymentMode || previewBilling.bill?.mode || 'Cash'}</span></p>
-                    <p className="pt-2 mt-2 border-t border-[#E2E8F0] flex justify-between gap-4 text-base"><span className="font-black text-[#0F172A]">Total</span><span className="font-black text-[#0B5F7A]">₹{Number(previewBilling.bill?.total || 0).toLocaleString('en-IN')}</span></p>
+                    <p className="flex justify-between gap-4"><span className="text-[#64748B]">Payment via</span><span className="font-black text-[#0F172A]">{paymentModeLabel}</span></p>
+                    <p className="pt-2 mt-2 border-t border-[#E2E8F0] flex justify-between gap-4 text-base"><span className="font-black text-[#0F172A]">Total</span><span className="font-black text-[#0B5F7A]">₹{Number(totalAmount || 0).toLocaleString('en-IN')}</span></p>
                   </div>
                 </div>
               </div>
@@ -1087,33 +1656,49 @@ const HistoryPage = () => {
               <div className="rounded-2xl border border-[#CBD5E1] bg-white overflow-hidden">
                 <div className="bg-[#1a6b8a] text-white px-4 py-2.5 grid grid-cols-12 text-[11px] font-black uppercase tracking-widest">
                   <p className="col-span-1">#</p>
-                  <p className="col-span-7">Fee Type</p>
-                  <p className="col-span-4 text-right">Amount</p>
+                  <p className="col-span-3">Fee Type</p>
+                  <p className="col-span-5">Description</p>
+                  <p className="col-span-3 text-right">Amount</p>
                 </div>
-                {(asArray(previewBilling.bill?.items).length ? asArray(previewBilling.bill?.items) : [{ desc: previewBilling.bill?.title || 'Consultation Fee', price: previewBilling.bill?.total || 0 }]).map((item, idx) => (
+                {lineItems.map((item, idx) => (
                   <div key={`bill-line-${idx}`} className="px-4 py-3 grid grid-cols-12 text-sm border-t border-[#E2E8F0]">
                     <p className="col-span-1 font-bold text-[#0F172A]">{idx + 1}</p>
-                    <p className="col-span-7 font-bold text-[#0F172A]">{item?.desc || item?.name || 'Service Charge'}</p>
-                    <p className="col-span-4 font-black text-[#0F172A] text-right">₹{Number(item?.price || 0).toLocaleString('en-IN')}</p>
+                    <p className="col-span-3 font-bold text-[#0F172A]">{item?.type || 'Service'}</p>
+                    <p className="col-span-5 font-medium text-[#334155]">{item?.description || '-'}</p>
+                    <p className="col-span-3 font-black text-[#0F172A] text-right">₹{Number(item?.amount || 0).toLocaleString('en-IN')}</p>
                   </div>
                 ))}
                 <div className="px-4 py-3 bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white flex justify-between items-center">
                   <p className="font-black">Total Amount</p>
-                  <p className="font-black text-lg">₹{Number(previewBilling.bill?.total || 0).toLocaleString('en-IN')}</p>
+                  <p className="font-black text-lg">₹{Number(totalAmount || 0).toLocaleString('en-IN')}</p>
                 </div>
               </div>
 
               <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 flex items-center justify-between gap-4">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Payment Mode</p>
-                  <p className="text-xl font-black text-emerald-800 mt-1">{previewBilling.bill?.paymentMode || previewBilling.bill?.mode || 'Cash'}</p>
+                  <p className="text-xl font-black text-emerald-800 mt-1">{paymentModeLabel}</p>
                   <p className="text-xs font-semibold text-emerald-700 mt-1">Payment received details</p>
                 </div>
                 <div className="text-right">
                   <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Amount Paid</p>
-                  <p className="text-3xl font-black text-emerald-700 mt-1">₹{Number(previewBilling.bill?.total || 0).toLocaleString('en-IN')}</p>
+                  <p className="text-3xl font-black text-emerald-700 mt-1">₹{Number(totalAmount || 0).toLocaleString('en-IN')}</p>
                 </div>
               </div>
+              {showSplitBreakdown && (
+                <div className="rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF] p-4">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-[#0284C7] mb-3">Split Payment Breakdown</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {splitRows.map((row) => (
+                      <div key={row.key} className="rounded-xl border border-[#BFDBFE] bg-white px-3 py-3 text-center">
+                        <p className="text-lg">{row.icon}</p>
+                        <p className="text-[11px] font-black text-[#1E3A8A] uppercase tracking-widest mt-1">{row.label}</p>
+                        <p className="text-lg font-black text-[#0F172A] mt-1">₹{Number(row.amount || 0).toLocaleString('en-IN')}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="sticky bottom-0 -mx-5 sm:-mx-6 bg-white/95 backdrop-blur border-t border-[#E2E8F0] px-5 sm:px-6 py-3 flex justify-end gap-3">
                 <button
@@ -1125,6 +1710,7 @@ const HistoryPage = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={downloadPreviewBillingPdf}
                   className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#1a6b8a] to-[#2ab5b5] text-white font-black text-sm inline-flex items-center gap-2 hover:opacity-95"
                 >
                   <Download size={16} /> Download PDF
@@ -1133,7 +1719,8 @@ const HistoryPage = () => {
             </div>
           </div>
         </div>
-      )}
+          );
+        })()}
 
       {previewPrescription && (
         <div className="fixed inset-0 z-[300] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6">
@@ -1157,7 +1744,7 @@ const HistoryPage = () => {
                   </p>
                   <h3 className="text-xl font-black tracking-tight">{previewPrescription.patient.name}</h3>
                   <p className="text-xs font-bold text-emerald-100 mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                    <span>{previewPrescription.rx.date || '-'}</span>
+                    <span>{formatDateDisplay(previewPrescription.rx.date) || '-'}</span>
                     <span>ID: {previewPrescription.patient.id}</span>
                   </p>
                 </div>
@@ -1166,7 +1753,7 @@ const HistoryPage = () => {
             <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 min-h-0">
               <div className="flex items-center gap-2 text-sm font-bold text-[#64748B]">
                 <Stethoscope size={16} className="text-[#0f766e]" />
-                <span>{previewPrescription.rx.doctorName || 'Dr. Practitioner'}</span>
+                <span>{(previewPrescription.rx.doctorName || previewPrescription.patient?.doctorName || '').trim() || '—'}</span>
               </div>
 
               <div>
