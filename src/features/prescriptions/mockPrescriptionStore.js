@@ -26,10 +26,12 @@ const defaultPrescriptions = [
 export const getPrescriptionList = () => {
     const data = localStorage.getItem(STORAGE_KEY);
     if (!data) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultPrescriptions));
-        return defaultPrescriptions;
+        const seeded = defaultPrescriptions.map((p) => ({ ...p, status: p.status || 'Pending' }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+        return seeded;
     }
-    return JSON.parse(data);
+    const parsed = JSON.parse(data);
+    return (Array.isArray(parsed) ? parsed : []).map((p) => ({ ...p, status: p.status || 'Pending' }));
 };
 
 export const addPrescription = (prescriptionData) => {
@@ -38,7 +40,8 @@ export const addPrescription = (prescriptionData) => {
     const newPrescription = {
         ...prescriptionData,
         id: newId,
-        date: prescriptionData.date || new Date().toISOString().split('T')[0]
+        date: prescriptionData.date || new Date().toISOString().split('T')[0],
+        status: prescriptionData.status || 'Pending'
     };
     prescriptions.unshift(newPrescription);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prescriptions));
@@ -66,12 +69,22 @@ function mapPatientProfilePrescription(patient, profileRx) {
         'Clinical prescription';
     const advice = profileRx.notes ? String(profileRx.notes).trim() : '';
 
+    const departmentFromPatient = [
+        patient.department,
+        patient.dept,
+        patient.doctorSpeciality,
+        patient.doctorSpecialization
+    ]
+        .map((v) => (v != null ? String(v).trim() : ''))
+        .find(Boolean);
+
     return {
         patientId: patient.id,
         patientName: patient.name || 'Patient',
         doctorId: 'DR-001',
         doctorName: (profileRx.doctorName || patient.doctorName || '').trim() || '',
         appointmentId: '',
+        department: departmentFromPatient || 'General Medicine',
         diagnosis,
         medicines,
         tests: [],
@@ -121,4 +134,20 @@ export function addPrescriptionFromPatientProfile(patient, profileRx) {
 export const getPrescriptionsByPatientId = (patientId) => {
     const prescriptions = getPrescriptionList();
     return prescriptions.filter(p => p.patientId === patientId);
+};
+
+export const updatePrescription = (prescriptionId, patch) => {
+    const prescriptions = getPrescriptionList();
+    const idx = prescriptions.findIndex((p) => p.id === prescriptionId);
+    if (idx < 0) return null;
+    const updated = {
+        ...prescriptions[idx],
+        ...patch
+    };
+    prescriptions[idx] = updated;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(prescriptions));
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('medoho-prescriptions-changed'));
+    }
+    return updated;
 };

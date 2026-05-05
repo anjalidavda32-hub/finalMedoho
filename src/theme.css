@@ -1,10 +1,10 @@
 @theme {
-  --color-primary: #1a6b8a;
-  --color-primary-light: #2ab5b5;
-  --color-primary-dark: #145570;
-  --color-accent: #2ab5b5;
-  --color-accent-light: #e0f7f7;
-  --color-surface: #f0f6f8;
+  --color-primary: #164264;
+  --color-primary-light: #45A4A7;
+  --color-primary-dark: #0F2C4E;
+  --color-accent: #45A4A7;
+  --color-accent-light: #CCFBF1;
+  --color-surface: #F0FDFA;
   --color-bg: #ffffff;
   --font-sans: 'Inter', sans-serif;
 }

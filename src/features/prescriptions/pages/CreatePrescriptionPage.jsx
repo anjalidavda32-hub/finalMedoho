@@ -108,7 +108,7 @@ const CreatePrescriptionPage = () => {
 
         setTimeout(() => {
             setIsSaving(false);
-            navigate('/prescriptions');
+            navigate('/pharma/prescriptions');
         }, 1000);
     };
 

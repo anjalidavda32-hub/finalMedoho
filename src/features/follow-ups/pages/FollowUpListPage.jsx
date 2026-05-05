@@ -358,15 +358,7 @@ const FollowUpListPage = () => {
                 {/* Header */}
                     <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-4 sm:mb-5">
                         <div>
-                            <div className="flex items-center gap-2 mb-2">
-                                <span className="px-3 py-1 bg-brand-start/10 text-brand-start rounded-full text-[10px] font-black uppercase tracking-widest">
-                                    Patient Retention
-                                </span>
-                            </div>
-                            <h1 className="text-2xl sm:text-3xl font-black text-[#1E293B] tracking-tight mb-2 break-words">Follow-Up Management</h1>
-                            <p className="text-[#64748B] font-medium flex items-center gap-2">
-                                <Clock size={16} /> Track and manage patient return visits and health milestones
-                            </p>
+                            <h1 className="text-2xl sm:text-3xl font-black text-[#1E293B] tracking-tight break-words">Follow-Up Management</h1>
                         </div>
                     </div>
 

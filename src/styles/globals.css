@@ -1,12 +1,13 @@
 @theme {
-  --color-brand-start: #1a6b8a;
-  --color-brand-end: #2ab5b5;
-  --color-primary: #1a6b8a;
+  /* Medoho logo: deep navy → vibrant teal */
+  --color-brand-start: #16325b;
+  --color-brand-end: #48c9b0;
+  --color-primary: #16325b;
 }
 
 :root {
-  --primary: #1a6b8a;
-  --primary-light: #2ab5b5;
+  --primary: #16325b;
+  --primary-light: #48c9b0;
   --text-dark: #1E293B;
   --text-muted: #64748B;
   --bg-light: #F8FAFC;
@@ -23,32 +24,64 @@ body {
 
 /* Premium Gradient Utilities */
 .bg-brand-gradient {
-  background: linear-gradient(135deg, #1a6b8a 0%, #2ab5b5 100%);
+  background: linear-gradient(135deg, #16325b 0%, #48c9b0 100%);
 }
 
 .text-brand-gradient {
-  background: linear-gradient(135deg, #1a6b8a 0%, #2ab5b5 100%);
+  background: linear-gradient(135deg, #16325b 0%, #48c9b0 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
 .btn-brand {
-  background: linear-gradient(135deg, #1a6b8a 0%, #2ab5b5 100%);
+  background: linear-gradient(135deg, #16325b 0%, #48c9b0 100%);
   color: white;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .btn-brand:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.08);
   transform: translateY(-1px);
-  box-shadow: 0 10px 20px -10px rgba(26, 107, 138, 0.5);
+  box-shadow: 0 10px 20px -10px rgba(22, 50, 91, 0.45);
 }
 
 .border-brand-gradient {
   border: 2px solid transparent;
   background: linear-gradient(white, white) padding-box,
-              linear-gradient(135deg, #1a6b8a 0%, #2ab5b5 100%) border-box;
+              linear-gradient(135deg, #16325b 0%, #48c9b0 100%) border-box;
+}
+
+/* Lab module shell — logo palette (deep navy → vibrant teal). Scoped so patient app keeps default @theme brand. */
+.lab-module {
+  --color-brand-start: #1b365d;
+  --color-brand-end: #2bb3c0;
+  --primary: #1b365d;
+  --primary-light: #2bb3c0;
+}
+
+.lab-module .bg-brand-gradient {
+  background: linear-gradient(135deg, #1b365d 0%, #2bb3c0 100%);
+}
+
+.lab-module .text-brand-gradient {
+  background: linear-gradient(135deg, #1b365d 0%, #2bb3c0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.lab-module .btn-brand {
+  background: linear-gradient(135deg, #1b365d 0%, #2bb3c0 100%);
+}
+
+.lab-module .btn-brand:hover {
+  box-shadow: 0 10px 20px -10px rgba(27, 54, 93, 0.45);
+}
+
+.lab-module .border-brand-gradient {
+  background: linear-gradient(white, white) padding-box,
+    linear-gradient(135deg, #1b365d 0%, #2bb3c0 100%) border-box;
 }
 
 /* Custom Scrollbar */
@@ -82,14 +115,14 @@ input[type='date']::-webkit-calendar-picker-indicator {
   opacity: 0.75;
   padding: 0.15rem;
   border-radius: 0.45rem;
-  background-color: rgba(26, 107, 138, 0.08);
+  background-color: rgba(22, 50, 91, 0.08);
   transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
 }
 
 input[type='date']::-webkit-calendar-picker-indicator:hover {
   opacity: 1;
   transform: scale(1.05);
-  background-color: rgba(26, 107, 138, 0.16);
+  background-color: rgba(22, 50, 91, 0.16);
 }
 
 input[type='date']::-webkit-datetime-edit,

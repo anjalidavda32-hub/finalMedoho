@@ -126,7 +126,7 @@ const PatientProfilePage = () => {
 
                         {/* Create Prescription Button */}
                         <button 
-                            onClick={() => navigate('/prescriptions')}
+                            onClick={() => navigate('/prescriptions/create')}
                             className="w-full btn-brand py-5 rounded-[28px] font-black text-xs uppercase tracking-widest text-white flex items-center justify-center gap-2 shadow-xl shadow-brand-start/30 hover:scale-[1.02] active:scale-95 transition-all"
                         >
                             <FileText size={18} /> Create Prescription

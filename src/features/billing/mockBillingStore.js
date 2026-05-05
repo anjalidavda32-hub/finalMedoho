@@ -14,6 +14,26 @@ export const FEE_PRESETS = [
 const STORAGE_KEY = 'medoho_invoices_v1';
 const CHANGE_EVENT = 'medoho:invoices:changed';
 
+/** Lab portal manual rows (same key as LabBillingPage) — kept in sync when payment is marked in clinic Billing. */
+export const LAB_MANUAL_BILLS_KEY = 'medoho_lab_manual_bills';
+
+function syncLabManualBillStatusFromClinic(invoiceId, status) {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(LAB_MANUAL_BILLS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) return;
+    const ix = list.findIndex((b) => b && b.id === invoiceId);
+    if (ix === -1) return;
+    const nextStatus = status === 'paid' ? 'paid' : 'pending';
+    list[ix] = { ...list[ix], status: nextStatus };
+    window.localStorage.setItem(LAB_MANUAL_BILLS_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent('medoho:lab-manual-bills:changed'));
+  } catch {
+    // ignore
+  }
+}
+
 const DEFAULT_INVOICES = [
   {
     id: 'INV-0001', name: 'Rahul Sharma', date: '2026-04-01', amount: 500, status: 'paid',
@@ -22,10 +42,23 @@ const DEFAULT_INVOICES = [
     fees: [{ t: 'Consultation Fees', d: 'General Consultation', a: 500 }], payMode: 'cash', payLabel: 'Cash', paySplits: null
   },
   {
-    id: 'INV-0002', name: 'Priya Patel', date: '2026-03-30', amount: 750, status: 'pending',
+    id: 'INV-0002', name: 'Priya Patel', date: '2026-03-30', amount: 1750, status: 'pending',
     docName: 'Dr. Ramesh Patel', hospName: 'Medoho Health Clinic', hospAddr: 'Sector 12, Gandhinagar, Gujarat 382012', hospPhone: '+91 9876500000',
     patientId: 'PT-1002', patientAge: 32, patientGender: 'Female', patientPhone: '+91 9876543999', dept: 'General Medicine',
-    fees: [{ t: 'Consultation Fees', d: 'General Consultation', a: 500 }, { t: 'Lab Test Fees', d: 'Blood CBC', a: 250 }], payMode: 'upi', payLabel: 'UPI / Online', paySplits: null
+    fees: [
+      { t: 'Consultation Fees', d: 'General Consultation', a: 500 },
+      { t: 'Lab Test Fees', d: 'CBC', a: 200 },
+      { t: 'Lab Test Fees', d: 'Lipid Profile', a: 350 },
+      { t: 'Lab Test Fees', d: 'HbA1c', a: 400 },
+      { t: 'Lab Test Fees', d: 'Vitamin D', a: 300 }
+    ],
+    reportLineItems: [
+      { name: 'CBC', fee: 200 },
+      { name: 'Lipid Profile', fee: 350 },
+      { name: 'HbA1c', fee: 400 },
+      { name: 'Vitamin D', fee: 300 }
+    ],
+    payMode: 'upi', payLabel: 'UPI / Online', paySplits: null
   }
 ];
 
@@ -72,6 +105,7 @@ export const updateInvoiceStatus = (id, status) => {
         invoices[index] = { ...invoices[index], status };
         persist();
         notify();
+        syncLabManualBillStatusFromClinic(id, status);
     }
 };
 
@@ -93,3 +127,53 @@ export const subscribeInvoices = (cb) => {
     window.removeEventListener('storage', storageHandler);
   };
 };
+
+/**
+ * Invoice row when consumables are used from Pharma (mockConsumablesStore).
+ */
+export function addConsumableBillItem({
+  patientId,
+  patientName,
+  patientPhone,
+  itemName,
+  quantity,
+  price,
+  usedFor,
+  dateIso
+}) {
+  const qty = Number(quantity) || 0;
+  const unit = Number(price) || 0;
+  const total = Math.round(qty * unit * 100) / 100;
+  const dateStr = dateIso
+    ? String(dateIso).match(/^(\d{4}-\d{2}-\d{2})/)?.[1] || new Date().toISOString().split('T')[0]
+    : new Date().toISOString().split('T')[0];
+  const id = `CON-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const base = String(itemName || 'Consumable').trim();
+  const descParts = [base, qty > 1 ? `× ${qty}` : ''].filter(Boolean).join(' ');
+  const note = String(usedFor || '').trim();
+  const feeDesc = note ? `${descParts} (${note})` : descParts;
+
+  const invoice = {
+    id,
+    name: patientName || 'Walk-in',
+    date: dateStr,
+    amount: total,
+    status: 'pending',
+    docName: 'Dr. Ramesh Patel',
+    hospName: 'Medoho Health Clinic',
+    hospAddr: 'Sector 12, Gandhinagar, Gujarat 382012',
+    hospPhone: '+91 9876500000',
+    patientId: patientId || '—',
+    patientAge: '—',
+    patientGender: '—',
+    patientPhone: patientPhone || '—',
+    dept: 'General Medicine',
+    fees: [{ t: 'Procedure Fees', d: feeDesc, a: total }],
+    payMode: 'cash',
+    payLabel: 'Cash',
+    paySplits: null,
+    fromConsumableModule: true
+  };
+  addInvoice(invoice);
+  return invoice;
+}

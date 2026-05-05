@@ -1,5 +1,6 @@
 import React from 'react';
 import { ReceiptText } from 'lucide-react';
+import { getReportLineItems } from './invoicePreviewHtml';
 
 const toBillDate = (d) => {
     if (!d) return new Date();
@@ -19,24 +20,42 @@ const formatSplit = (inv) => {
 };
 
 const invoiceToBill = (inv) => {
+    const reports = getReportLineItems(inv);
     const title =
+        (reports[0]?.name ? String(reports[0].name) : null) ||
         (inv?.fees?.[0]?.d ? String(inv.fees[0].d) : null) ||
         (inv?.fees?.[0]?.t ? String(inv.fees[0].t) : null) ||
         'Clinical Invoice';
 
+    const nonReportFees = (inv?.fees || []).filter(
+        (f) => f.t !== 'Lab Test Fees' && f.t !== 'X-Ray / Imaging Fees'
+    );
+    const feeItems = nonReportFees.map((f) => ({
+        desc: f?.t ? `${f.t}${f.d ? `: ${f.d}` : ''}` : (f?.d || '—'),
+        price: Number(f?.a) || 0
+    }));
+
+    const reportItems = reports.map((r) => ({
+        desc: `Report: ${r.name}`,
+        price: Number(r.fee) || 0
+    }));
+
+    const allFeeItems = (inv?.fees || []).map((f) => ({
+        desc: f?.t ? `${f.t}${f.d ? `: ${f.d}` : ''}` : (f?.d || '—'),
+        price: Number(f?.a) || 0
+    }));
+
     return {
         title,
         id: inv?.id,
+        reportCount: reports.length,
         status: inv?.status === 'paid' ? 'Paid' : 'Unpaid',
         doctorName: inv?.docName,
         paymentMode: inv?.payMode ? String(inv.payMode).toUpperCase() : '',
         splitPayments: formatSplit(inv),
         date: inv?.date,
         total: Number(inv?.amount) || 0,
-        items: (inv?.fees || []).map((f) => ({
-            desc: f?.t ? `${f.t}${f.d ? `: ${f.d}` : ''}` : (f?.d || '—'),
-            price: Number(f?.a) || 0
-        }))
+        items: reportItems.length ? [...reportItems, ...feeItems] : allFeeItems
     };
 };
 
@@ -54,10 +73,15 @@ const BillCard = ({ invoice }) => {
                         <h4 className="font-black text-slate-900 text-lg leading-tight">
                             {bill.title || 'Clinical Invoice'}
                         </h4>
-                        <div className="flex items-center gap-2 mt-1">
+                        <div className="flex flex-wrap items-center gap-2 mt-1">
                             <span className="text-[9px] font-black text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg uppercase tracking-widest">
                                 #{bill.id}
                             </span>
+                            {bill.reportCount > 0 && (
+                                <span className="text-[9px] font-black text-[#1a6b8a] bg-[#e0f7f6] px-2.5 py-1 rounded-lg uppercase tracking-widest">
+                                    {bill.reportCount} report{bill.reportCount === 1 ? '' : 's'}
+                                </span>
+                            )}
                             <span
                                 className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg ${
                                     bill.status === 'Paid'

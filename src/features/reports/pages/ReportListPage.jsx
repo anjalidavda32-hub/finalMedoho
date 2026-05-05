@@ -23,6 +23,88 @@ import ReportExportModal from '../components/ReportExportModal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 import ReportUploadModal from '../components/ReportUploadModal';
 import { downloadReportAsPdf } from '../downloadReportPdf';
+import {
+  useLabReports,
+  mergeLabRequestWithLocalOverrides,
+  normalizeUploadedReports
+} from '../../lab-reports/LabReportsContext';
+
+function isCompletedLabStatus(st) {
+  const s = String(st || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '_');
+  return s === 'completed' || s === 'done';
+}
+
+function labRequestMatchesPatient(req, p) {
+  if (!p?.id || !req) return false;
+  const pid = String(p.id);
+  const altPid = String(p.patientId || p.patientID || '');
+  const rid = String(req.patientId || '');
+  if (rid && (rid === pid || (altPid && rid === altPid))) return true;
+  const a = String(req.patientName || '').trim().toLowerCase();
+  const b = String(p.name || '').trim().toLowerCase();
+  return Boolean(a && b && a === b);
+}
+
+/**
+ * One list for Lab → Reports: patient profile uploads, lab order PDFs, and in-progress request uploads.
+ * Dedupes by report id / linked lab request (same logic as patient profile “visible” reports).
+ */
+function buildAggregatedReports(patients, reportsByPatient, requestsToday) {
+  const byPatientId = new Map(patients.map((p) => [p.id, p]));
+  const seen = new Set();
+  const out = [];
+
+  const push = (rep, patient) => {
+    if (!rep || !patient?.id) return;
+    const row = {
+      ...rep,
+      patientName: patient.name,
+      patientId: patient.id
+    };
+    const key = row.id || row.linkedLabRequestId || `${patient.id}:${String(row.name || '')}:${String(row.date || '')}`;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(row);
+  };
+
+  patients.forEach((patient) => {
+    const bp = Array.isArray(reportsByPatient?.[patient.id]) ? reportsByPatient[patient.id] : [];
+    bp.forEach((labRow) => {
+      if (!isCompletedLabStatus(labRow?.status) || !labRow?.report) return;
+      push(
+        {
+          ...labRow.report,
+          linkedLabRequestId: labRow.report?.linkedLabRequestId || labRow.id
+        },
+        patient
+      );
+    });
+  });
+
+  (Array.isArray(requestsToday) ? requestsToday : []).forEach((raw) => {
+    const req = mergeLabRequestWithLocalOverrides(raw);
+    const patient =
+      byPatientId.get(String(req?.patientId || '')) || patients.find((p) => labRequestMatchesPatient(req, p));
+    if (!patient) return;
+    if (!isCompletedLabStatus(req?.status) && !isCompletedLabStatus(req?.workflowStatus)) return;
+    const uploads = normalizeUploadedReports(req);
+    const last = uploads.at(-1) || req.uploadedReport;
+    if (!last) return;
+    push({ ...last, linkedLabRequestId: last.linkedLabRequestId || req.id }, patient);
+  });
+
+  patients.forEach((patient) => {
+    (patient.reports || []).forEach((report) => {
+      push({ ...report }, patient);
+    });
+  });
+
+  out.sort((a, b) => new Date(b.date) - new Date(a.date));
+  return out;
+}
 
 const brandBtn =
   'bg-gradient-to-r from-[#2ab5b5] to-[#1a6b8a] text-white shadow-lg shadow-[#1a6b8a]/20 hover:brightness-105 transition-all';
@@ -45,6 +127,7 @@ const getReportDownloadHref = (report) => {
 };
 
 const ReportListPage = () => {
+  const { reportsByPatient, requestsToday } = useLabReports();
   const [reports, setReports] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('All');
@@ -56,23 +139,14 @@ const ReportListPage = () => {
 
   useEffect(() => {
     const patients = getPatientList();
-    const allReports = [];
+    setReports(buildAggregatedReports(patients, reportsByPatient, requestsToday));
+  }, [listVersion, reportsByPatient, requestsToday]);
 
-    patients.forEach((patient) => {
-      if (patient.reports && Array.isArray(patient.reports)) {
-        patient.reports.forEach((report) => {
-          allReports.push({
-            ...report,
-            patientName: patient.name,
-            patientId: patient.id,
-          });
-        });
-      }
-    });
-
-    allReports.sort((a, b) => new Date(b.date) - new Date(a.date));
-    setReports(allReports);
-  }, [listVersion]);
+  useEffect(() => {
+    const bump = () => setListVersion((v) => v + 1);
+    window.addEventListener('medoho-patients-changed', bump);
+    return () => window.removeEventListener('medoho-patients-changed', bump);
+  }, []);
 
   const filteredReports = useMemo(() => {
     return reports.filter((report) => {
@@ -91,7 +165,7 @@ const ReportListPage = () => {
   const thisMonthCount = useMemo(() => {
     const now = new Date();
     const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    return reports.filter((r) => r.date.startsWith(ym)).length;
+    return reports.filter((r) => String(r.date || '').startsWith(ym)).length;
   }, [reports]);
 
   const handleExportConfirm = async ({ preset }) => {
@@ -167,13 +241,13 @@ const ReportListPage = () => {
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="px-3 py-1 bg-[#1a6b8a]/10 text-[#1a6b8a] rounded-full text-[10px] font-black uppercase tracking-widest border border-[#1a6b8a]/15">
-                Diagnostics Module
+                Lab module
               </span>
             </div>
             <h1 className="text-3xl font-black text-[#1E293B] tracking-tight mb-2">Medical Reports</h1>
             <p className="text-[#64748B] font-medium flex items-center gap-2">
               <FileSearch size={16} className="text-[#1a6b8a]" />
-              Centralized archive for all clinical laboratory and radiology reports
+              All uploads and lab results for every patient (profile, clinic, and lab portal)
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">

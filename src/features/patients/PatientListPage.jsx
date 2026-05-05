@@ -165,8 +165,7 @@ const PatientListPage = () => {
                 {/* Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-10">
                     <div>
-                        <h1 className="text-3xl font-black text-[#1E293B] tracking-tight mb-2">Patient Directory</h1>
-                        <p className="text-[#64748B] font-medium">Manage patient records, vitals, and documents.</p>
+                        <h1 className="text-3xl font-black text-[#1E293B] tracking-tight">Patient Directory</h1>
                     </div>
                     <div className="flex items-center gap-3">
                         <button

@@ -145,13 +145,19 @@ const getAppointmentTypeShortLabel = (normalizedType) => {
     return normalizedType || '—';
 };
 
-/** Type label text color only — not a control, so no border / shadow / pill */
+/** Type label text color — aligned with brand gradient theme */
 const getAppointmentTypeTextClass = (normalizedType) => {
     if (normalizedType === 'Video Consultation') {
-        return 'text-[#1a6b8a]';
+        return 'text-brand-end';
     }
     return 'text-[#64748B]';
 };
+
+const quickActionRowClass =
+    'w-full bg-white/10 hover:bg-white/20 border border-white/10 hover:border-white/30 transition-all duration-300 rounded-xl sm:rounded-2xl p-2.5 sm:p-3 lg:p-3.5 flex items-center justify-between group shadow-sm backdrop-blur-sm';
+
+const quickActionIconWrapClass =
+    'w-9 h-9 sm:w-10 sm:h-10 lg:w-10 lg:h-10 bg-white/10 rounded-xl sm:rounded-xl flex items-center justify-center text-white group-hover:scale-110 transition-transform';
 
 const SuperAdminDashboard = () => {
     const navigate = useNavigate();
@@ -250,29 +256,29 @@ const SuperAdminDashboard = () => {
                             {
                                 label: "Total Patients",
                                 val: dashboardStats.totalPatients.toLocaleString('en-IN'),
-                                bg: "bg-[#E0F7F6]",
+                                bg: "bg-brand-start/10",
                                 tint: "text-brand-start",
                                 icon: <Users size={24} />
                             },
                             {
                                 label: "Today's Appointments",
                                 val: dashboardStats.todayAppointments.toLocaleString('en-IN'),
-                                bg: "bg-[#F5F3FF]",
-                                tint: "text-purple-600",
+                                bg: "bg-brand-end/15",
+                                tint: "text-brand-start",
                                 icon: <Calendar size={24} />
                             },
                             {
                                 label: "Today's Video Consultations",
                                 val: dashboardStats.todayVideoConsultations.toLocaleString('en-IN'),
-                                bg: "bg-[#ECFDF5]",
-                                tint: "text-emerald-600",
+                                bg: "bg-brand-end/10",
+                                tint: "text-brand-end",
                                 icon: <Video size={24} />
                             },
                             {
                                 label: "Today's Revenue",
                                 val: `₹${Math.round(dashboardStats.todayRevenue).toLocaleString('en-IN')}`,
-                                bg: "bg-[#FEF2F2]",
-                                tint: "text-rose-600",
+                                bg: "bg-brand-start/[0.06]",
+                                tint: "text-brand-start",
                                 icon: <CreditCard size={24} />
                             }
                         ].map((card, i) => (
@@ -296,7 +302,7 @@ const SuperAdminDashboard = () => {
                                     </div>
                                 ) : (
                                     dashboardStats.latestAppointments.map((appt) => (
-                                        <div key={`latest-appt-${appt.id}-${appt.appointmentDate}-${appt.appointmentTime}`} className="grid grid-cols-1 min-[400px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3 p-3 bg-slate-50/60 hover:bg-slate-50 transition-colors border border-transparent hover:border-slate-100 rounded-xl">
+                                        <div key={`latest-appt-${appt.id}-${appt.appointmentDate}-${appt.appointmentTime}`} className="grid grid-cols-1 min-[400px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3 p-3 bg-slate-50/60 hover:bg-brand-start/[0.04] transition-colors border border-transparent hover:border-brand-start/15 rounded-xl">
                                             <div className="min-w-0 min-[400px]:pr-0">
                                                 <p className="text-sm font-black text-[#1E293B] truncate">{appt.name}</p>
                                                 <p className="text-[11px] font-bold text-[#64748B] mt-0.5 truncate">
@@ -312,7 +318,7 @@ const SuperAdminDashboard = () => {
                                                 <button
                                                     type="button"
                                                     onClick={() => handleOpenAppointment(appt)}
-                                                    className="w-full min-[400px]:w-auto justify-center bg-white border border-[#E2E8F0] text-[#1a6b8a] py-1.5 min-[400px]:py-1 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 hover:border-[#1a6b8a] hover:bg-[#1a6b8a]/5 transition-all"
+                                                    className="w-full min-[400px]:w-auto justify-center btn-brand py-1.5 min-[400px]:py-1 px-3 rounded-lg text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 shadow-md shadow-brand-start/25 hover:brightness-110 active:scale-[0.98] transition-all text-white border-0"
                                                 >
                                                     <Eye size={12} />
                                                     View
@@ -334,35 +340,33 @@ const SuperAdminDashboard = () => {
 
                             <div className="grid grid-cols-1 gap-2.5 sm:gap-3">
 
-                                <button onClick={() => navigate('/patients/add')} className="w-full bg-white/10 hover:bg-white/20 border border-white/10 hover:border-white/30 transition-all duration-300 rounded-xl sm:rounded-2xl p-2.5 sm:p-3 lg:p-3.5 flex items-center justify-between group shadow-sm backdrop-blur-sm">
+                                <button type="button" onClick={() => navigate('/patients/add')} className={quickActionRowClass}>
                                     <div className="flex items-center gap-3 sm:gap-4">
-                                        <div className="w-9 h-9 sm:w-10 sm:h-10 lg:w-10 lg:h-10 bg-white/10 rounded-xl sm:rounded-xl flex items-center justify-center text-white group-hover:scale-110 transition-transform"><Plus size={18} /></div>
+                                        <div className={quickActionIconWrapClass}><Plus size={18} /></div>
                                         <span className="font-black tracking-wide text-sm sm:text-[15px] lg:text-base">Register New Patient</span>
                                     </div>
                                     <ArrowRight size={18} className="opacity-50 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
                                 </button>
 
-
-                                <button onClick={() => navigate('/patients')} className="w-full bg-white/10 hover:bg-white/20 border border-white/10 hover:border-white/30 transition-all duration-300 rounded-xl sm:rounded-2xl p-2.5 sm:p-3 lg:p-3.5 flex items-center justify-between group shadow-sm backdrop-blur-sm">
+                                <button type="button" onClick={() => navigate('/patients')} className={quickActionRowClass}>
                                     <div className="flex items-center gap-3 sm:gap-4">
-                                        <div className="w-9 h-9 sm:w-10 sm:h-10 lg:w-10 lg:h-10 bg-white/10 rounded-xl sm:rounded-xl flex items-center justify-center text-white group-hover:scale-110 transition-transform"><Users size={18} /></div>
+                                        <div className={quickActionIconWrapClass}><Users size={18} /></div>
                                         <span className="font-black tracking-wide text-sm sm:text-[15px] lg:text-base">Patient Directory</span>
                                     </div>
                                     <ArrowRight size={18} className="opacity-50 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
                                 </button>
 
-
-                                <button onClick={() => navigate('/analytics')} className="w-full bg-white/10 hover:bg-white/20 border border-white/10 hover:border-white/30 transition-all duration-300 rounded-xl sm:rounded-2xl p-2.5 sm:p-3 lg:p-3.5 flex items-center justify-between group shadow-sm backdrop-blur-sm">
+                                <button type="button" onClick={() => navigate('/analytics')} className={quickActionRowClass}>
                                     <div className="flex items-center gap-3 sm:gap-4">
-                                        <div className="w-9 h-9 sm:w-10 sm:h-10 lg:w-10 lg:h-10 bg-white/10 rounded-xl sm:rounded-xl flex items-center justify-center text-white group-hover:scale-110 transition-transform"><Activity size={18} /></div>
+                                        <div className={quickActionIconWrapClass}><Activity size={18} /></div>
                                         <span className="font-black tracking-wide text-sm sm:text-[15px] lg:text-base">Data Analysis</span>
                                     </div>
                                     <ArrowRight size={18} className="opacity-50 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
                                 </button>
 
-                                <button onClick={() => navigate('/staff/add')} className="w-full bg-white/10 hover:bg-white/20 border border-white/10 hover:border-white/30 transition-all duration-300 rounded-xl sm:rounded-2xl p-2.5 sm:p-3 lg:p-3.5 flex items-center justify-between group shadow-sm backdrop-blur-sm">
+                                <button type="button" onClick={() => navigate('/staff/add')} className={quickActionRowClass}>
                                     <div className="flex items-center gap-3 sm:gap-4">
-                                        <div className="w-9 h-9 sm:w-10 sm:h-10 lg:w-10 lg:h-10 bg-white/10 rounded-xl sm:rounded-xl flex items-center justify-center text-white group-hover:scale-110 transition-transform"><Plus size={18} /></div>
+                                        <div className={quickActionIconWrapClass}><Plus size={18} /></div>
                                         <span className="font-black tracking-wide text-sm sm:text-[15px] lg:text-base">Add Staff</span>
                                     </div>
                                     <ArrowRight size={18} className="opacity-50 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />

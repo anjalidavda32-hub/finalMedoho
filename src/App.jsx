@@ -2,6 +2,7 @@ import React from 'react'
 import { Routes, Route, useLocation, Navigate } from 'react-router-dom'
 import Navbar from './components/Navbar'
 import AdminLayout from './components/AdminLayout'
+import PharmaLayout from './components/PharmaLayout'
 import Footer from './components/Footer'
 import HomePage from './features/home/HomePage'
 import LoginPage from './features/auth/LoginPage'
@@ -14,6 +15,8 @@ import SuperAdminDashboard from './features/super-admin/dashboard/SuperAdminDash
 import HospitalDetailsPage from './features/documents/HospitalDetailsPage'
 import DocumentUploadPage from './features/documents/DocumentUploadPage'
 import CheckoutWizard from './features/super-admin/checkout/CheckoutWizard'
+import { ToastContainer } from './components/Toast'
+
 
 // Staff Management Module
 import StaffListPage from './features/staff/StaffListPage'
@@ -55,14 +58,34 @@ import VideoConsultationRoom from './features/video/VideoConsultationRoom'
 import ReportListPage from './features/reports/pages/ReportListPage'
 import OrganizationPage from './features/organization/OrganizationPage'
 import SettingsPage from './features/settings/SettingsPage'
+import PharmaDashboardPage from './features/pharma/PharmaDashboardPage'
+import MedicinesPage from './features/pharma/MedicinesPage'
+import ConsumablesPage from './features/pharma/ConsumablesPage'
+import StockMovementsPage from './features/pharma/StockMovementsPage'
+import PharmaPOSPage from './features/pharma/PharmaPOSPage'
+import PharmaReportsPage from './features/pharma/PharmaReportsPage'
+import PharmaAlertsPage from './features/pharma/PharmaAlertsPage'
+import PurchaseOrdersPage from './features/pharma/PurchaseOrdersPage'
+import SalesListPage from './features/pharma/SalesListPage'
+import { LabReportsProvider } from './features/lab-reports/LabReportsContext'
+import LabPortalPage from './features/lab-reports/pages/LabPortalPage'
+import LabLayout from './features/lab-reports/components/LabLayout'
+import LabDashboardPage from './features/lab-reports/pages/LabDashboardPage'
+import LabCriticalAlertsPage from './features/lab-reports/pages/LabCriticalAlertsPage'
+import LabTestCatalogPage from './features/lab-reports/pages/LabTestCatalogPage'
+import LabBillingPage from './features/lab-reports/pages/LabBillingPage'
+import LabAnalyticsPage from './features/lab-reports/pages/LabAnalyticsPage'
+import LabOrderDetailPage from './features/lab-reports/pages/LabOrderDetailPage'
 
 const App = () => {
   const location = useLocation();
-  const isAuthPage = ['/login', '/signup', '/welcome', '/account-type', '/details', '/subscription', '/checkout', '/hospital-details', '/upload-documents'].includes(location.pathname) || location.pathname.startsWith('/dashboard') || location.pathname.startsWith('/staff') || location.pathname.startsWith('/patients') || location.pathname.startsWith('/appointments') || location.pathname.startsWith('/prescriptions') || location.pathname.startsWith('/reports') || location.pathname.startsWith('/referrals') || location.pathname.startsWith('/billing') || location.pathname.startsWith('/analytics') || location.pathname.startsWith('/follow-ups') || location.pathname.startsWith('/video-consultation') || location.pathname.startsWith('/history') || location.pathname.startsWith('/organization') || location.pathname.startsWith('/settings');
+  const isAuthPage = ['/login', '/signup', '/welcome', '/account-type', '/details', '/subscription', '/checkout', '/hospital-details', '/upload-documents'].includes(location.pathname) || location.pathname.startsWith('/dashboard') || location.pathname.startsWith('/staff') || location.pathname.startsWith('/patients') || location.pathname.startsWith('/appointments') || location.pathname.startsWith('/prescriptions') || location.pathname.startsWith('/reports') || location.pathname.startsWith('/referrals') || location.pathname.startsWith('/billing') || location.pathname.startsWith('/analytics') || location.pathname.startsWith('/follow-ups') || location.pathname.startsWith('/video-consultation') || location.pathname.startsWith('/history') || location.pathname.startsWith('/organization') || location.pathname.startsWith('/settings') || location.pathname.startsWith('/pharma') || location.pathname.startsWith('/lab/') || location.pathname.startsWith('/lab-reports');
 
   return (
     <>
+      <ToastContainer />
       {!isAuthPage && <Navbar />}
+      <LabReportsProvider>
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
@@ -76,6 +99,15 @@ const App = () => {
         <Route path="/checkout" element={<CheckoutWizard />} />
         <Route path="/dashboard" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
         <Route path="/dashboard/superadmindashboard" element={<AdminLayout><SuperAdminDashboard /></AdminLayout>} />
+        <Route path="/pharma" element={<PharmaLayout><PharmaDashboardPage /></PharmaLayout>} />
+        <Route path="/pharma/medicines" element={<PharmaLayout><MedicinesPage /></PharmaLayout>} />
+        <Route path="/pharma/consumables" element={<PharmaLayout><ConsumablesPage /></PharmaLayout>} />
+        <Route path="/pharma/stock" element={<PharmaLayout><StockMovementsPage /></PharmaLayout>} />
+        <Route path="/pharma/pos" element={<PharmaLayout><PharmaPOSPage /></PharmaLayout>} />
+        <Route path="/pharma/reports" element={<PharmaLayout><PharmaReportsPage /></PharmaLayout>} />
+        <Route path="/pharma/alerts" element={<PharmaLayout><PharmaAlertsPage /></PharmaLayout>} />
+        <Route path="/pharma/purchases" element={<PharmaLayout><PurchaseOrdersPage /></PharmaLayout>} />
+        <Route path="/pharma/sales" element={<PharmaLayout><SalesListPage /></PharmaLayout>} />
 
         {/* Staff Management Routes */}
         <Route path="/staff" element={<AdminLayout><StaffListPage /></AdminLayout>} />
@@ -101,11 +133,23 @@ const App = () => {
         <Route path="/appointments" element={<AdminLayout><TodayAppointmentsPage /></AdminLayout>} />
 
         {/* Prescriptions Routes */}
-        <Route path="/prescriptions" element={<AdminLayout><PrescriptionListPage /></AdminLayout>} />
+        <Route path="/pharma/prescriptions" element={<PharmaLayout><PrescriptionListPage /></PharmaLayout>} />
+        <Route path="/prescriptions" element={<Navigate to="/pharma/prescriptions" replace />} />
         <Route path="/prescriptions/create" element={<AdminLayout><CreatePrescriptionPage /></AdminLayout>} />
 
-        {/* Reports Route */}
-        <Route path="/reports" element={<AdminLayout><ReportListPage /></AdminLayout>} />
+        {/* Legacy /reports → Lab Module (single reports hub) */}
+        <Route path="/reports" element={<Navigate to="/lab/reports" replace />} />
+
+        {/* Lab Module */}
+        <Route path="/lab" element={<Navigate to="/lab/dashboard" replace />} />
+        <Route path="/lab/dashboard" element={<LabLayout><LabDashboardPage /></LabLayout>} />
+        <Route path="/lab/incoming-requests" element={<LabLayout><LabPortalPage /></LabLayout>} />
+        <Route path="/lab/reports" element={<LabLayout><ReportListPage /></LabLayout>} />
+        <Route path="/lab/orders/:id" element={<LabLayout><LabOrderDetailPage /></LabLayout>} />
+        <Route path="/lab/critical-alerts" element={<LabLayout><LabCriticalAlertsPage /></LabLayout>} />
+        <Route path="/lab/test-catalog" element={<LabLayout><LabTestCatalogPage /></LabLayout>} />
+        <Route path="/lab/billing" element={<LabLayout><LabBillingPage /></LabLayout>} />
+        <Route path="/lab/analytics" element={<LabLayout><LabAnalyticsPage /></LabLayout>} />
 
         {/* Analytics Route */}
         <Route path="/analytics" element={<AdminLayout><AnalyticsPage /></AdminLayout>} />
@@ -122,6 +166,7 @@ const App = () => {
         <Route path="/organization" element={<AdminLayout><OrganizationPage /></AdminLayout>} />
         <Route path="/settings" element={<AdminLayout><SettingsPage /></AdminLayout>} />
       </Routes>
+      </LabReportsProvider>
       {!isAuthPage && <Footer />}
     </>
   )

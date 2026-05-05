@@ -1,10 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Plus, Download, FileText, ChevronRight, X, User, ArrowRight, Building, CheckCircle2, UserPlus, CreditCard, Smartphone, Banknote, HelpCircle, Activity, SplitSquareHorizontal, FileDigit, Trash2, Search, Eye, Calendar, Filter } from 'lucide-react';
+import { Plus, Download, FileText, ChevronRight, ChevronDown, X, User, ArrowRight, Building, CheckCircle2, UserPlus, CreditCard, Smartphone, Banknote, HelpCircle, Activity, SplitSquareHorizontal, FileDigit, Trash2, Search, Eye, Calendar, Filter } from 'lucide-react';
 import { PATIENTS, FEE_PRESETS, getInvoices, addInvoice, updateInvoiceStatus, subscribeInvoices } from './mockBillingStore';
+import { patientBillToInvoice } from './patientBillToInvoice';
+import { getPatientList } from '../patients/mockPatientStore';
+import { buildInvoicePreviewHtml, getReportLineItems } from './invoicePreviewHtml';
+import { getPrescriptionList } from '../prescriptions/mockPrescriptionStore';
 import ExcelJS from 'exceljs';
 import { isDateInExportRange, exportRangeLabel } from '../../utils/exportDateRange';
 import ReportExportModal from '../reports/components/ReportExportModal';
 import { matchesMultiWordQuery } from '../../utils/textSearch';
+import { useToast } from '../../context/ToastContext.jsx';
 
 const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
 const initials = (s) => s.trim().split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
@@ -16,19 +21,57 @@ const displayInvoiceDate = (d) => {
     return m ? m[1] : s;
 };
 
+const prescriptionToInvoice = (rx) => {
+    const medicines = Array.isArray(rx?.medicines) ? rx.medicines : [];
+    const tests = Array.isArray(rx?.tests) ? rx.tests.filter(Boolean) : [];
+    const medicineFee = medicines.length * 150;
+    const testFee = tests.length * 200;
+    const consultationFee = 300;
+    const total = consultationFee + medicineFee + testFee;
+
+    const fees = [
+        { t: 'Consultation Fees', d: 'Prescription consultation', a: consultationFee },
+        ...(medicines.length ? [{ t: 'Medicine Charges', d: `${medicines.length} prescribed medicine(s)`, a: medicineFee }] : []),
+        ...(tests.length ? [{ t: 'Lab Test Fees', d: tests.join(', '), a: testFee }] : [])
+    ];
+
+    return {
+        id: `PRX-${rx?.id || Date.now()}`,
+        name: rx?.patientName || 'Patient',
+        date: rx?.date || new Date().toISOString().split('T')[0],
+        amount: total,
+        status: 'pending',
+        docName: rx?.doctorName || 'Doctor',
+        hospName: 'Medoho Health Clinic',
+        hospAddr: '—',
+        hospPhone: '—',
+        patientId: rx?.patientId || '—',
+        patientAge: '—',
+        patientGender: '—',
+        patientPhone: '—',
+        dept: rx?.department || 'General',
+        fees,
+        payMode: 'cash',
+        payLabel: 'Cash',
+        paySplits: null,
+        fromPrescriptionModule: true
+    };
+};
+
 const BillingPage = () => {
+    const toastApi = useToast();
     const [invoices, setInvoices] = useState([]);
-    
-    // Toast
-    const [toastMsg, setToastMsg] = useState('');
+    const [patientDirBump, setPatientDirBump] = useState(0);
     const [exportPickerOpen, setExportPickerOpen] = useState(false);
     const [listDateFilter, setListDateFilter] = useState('');
     const [invoiceListSearch, setInvoiceListSearch] = useState('');
     const [paymentFilter, setPaymentFilter] = useState('all'); // all | paid | pending
+    const [expandedInvoiceIds, setExpandedInvoiceIds] = useState({});
 
     // Preview
     const [previewHtml, setPreviewHtml] = useState(null);
     const [previewInv, setPreviewInv] = useState(null);
+    const [reportPreview, setReportPreview] = useState(null);
 
     // Modal state
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -56,21 +99,67 @@ const BillingPage = () => {
         return subscribeInvoices((next) => setInvoices(next));
     }, []);
 
-    const showToast = (msg) => {
-        setToastMsg(msg);
-        setTimeout(() => setToastMsg(''), 3000);
-    };
+    useEffect(() => {
+        const syncPrescriptionBills = () => {
+            const existingIds = new Set(getInvoices().map((inv) => inv.id));
+            const rxList = getPrescriptionList();
+            rxList.forEach((rx) => {
+                const mapped = prescriptionToInvoice(rx);
+                if (!existingIds.has(mapped.id)) {
+                    addInvoice(mapped);
+                    existingIds.add(mapped.id);
+                }
+            });
+        };
+
+        syncPrescriptionBills();
+        window.addEventListener('medoho-prescriptions-changed', syncPrescriptionBills);
+        window.addEventListener('storage', syncPrescriptionBills);
+        return () => {
+            window.removeEventListener('medoho-prescriptions-changed', syncPrescriptionBills);
+            window.removeEventListener('storage', syncPrescriptionBills);
+        };
+    }, []);
+
+    useEffect(() => {
+        const bump = () => setPatientDirBump((n) => n + 1);
+        window.addEventListener('medoho-patients-changed', bump);
+        return () => window.removeEventListener('medoho-patients-changed', bump);
+    }, []);
+
+    useEffect(() => {
+        const syncPatientProfileBills = () => {
+            const existingIds = new Set(getInvoices().map((inv) => inv.id));
+            getPatientList().forEach((p) => {
+                (p.bills || []).forEach((bill) => {
+                    const bid = bill?.id;
+                    if (!bid || existingIds.has(bid)) return;
+                    addInvoice(patientBillToInvoice(p, bill));
+                    existingIds.add(bid);
+                });
+            });
+            setInvoices(getInvoices());
+        };
+
+        syncPatientProfileBills();
+        window.addEventListener('medoho-patients-changed', syncPatientProfileBills);
+        window.addEventListener('storage', syncPatientProfileBills);
+        return () => {
+            window.removeEventListener('medoho-patients-changed', syncPatientProfileBills);
+            window.removeEventListener('storage', syncPatientProfileBills);
+        };
+    }, []);
 
     const markAsPaid = (id) => {
         updateInvoiceStatus(id, 'paid');
         setInvoices(getInvoices());
-        showToast(`Invoice ${id} marked as paid!`);
+        toastApi.success(`Invoice ${id} marked as paid!`);
     };
 
     const exportToExcel = async (exportTimeRange) => {
         const rows = invoices.filter((inv) => isDateInExportRange(inv.date, exportTimeRange));
         if (rows.length === 0) {
-            showToast('No invoices in the selected time range.');
+            toastApi.alert('No invoices in the selected time range.');
             return;
         }
 
@@ -105,7 +194,7 @@ const BillingPage = () => {
         anchor.click();
         window.URL.revokeObjectURL(url);
         
-        showToast('Invoices exported successfully!');
+        toastApi.success('Invoices exported successfully!');
     };
 
     const openModal = () => {
@@ -120,8 +209,27 @@ const BillingPage = () => {
         setIsModalOpen(false);
     };
 
+    const billingDirectoryPatients = useMemo(() => {
+        const map = new Map();
+        PATIENTS.forEach((p) => {
+            map.set(p.id, p);
+        });
+        getPatientList().forEach((p) => {
+            if (!p?.id) return;
+            map.set(p.id, {
+                id: p.id,
+                name: p.name,
+                age: p.age,
+                gender: p.gender,
+                phone: p.phone ?? '',
+                dept: p.dept || p.department || 'General Medicine'
+            });
+        });
+        return [...map.values()];
+    }, [patientDirBump]);
+
     const selectPatient = (id) => {
-        setSelPt(PATIENTS.find(p => p.id === id));
+        setSelPt(billingDirectoryPatients.find((p) => p.id === id));
         setIsNew(false);
         goToStep1();
     };
@@ -198,6 +306,14 @@ const BillingPage = () => {
             };
         }
 
+        const feeRows = fees.map(f => ({ t: f.t, d: f.d, a: f.a }));
+        const reportLineItems = feeRows
+            .filter(f => f.t === 'Lab Test Fees' || f.t === 'X-Ray / Imaging Fees')
+            .map(f => ({
+                name: (f.d && String(f.d).trim()) ? String(f.d).trim() : f.t,
+                fee: Number(f.a) || 0
+            }));
+
         const newInv = {
             id: 'INV-' + num,
             name,
@@ -213,7 +329,8 @@ const BillingPage = () => {
             patientGender: selPt?.gender || (newPtForm.gender || '—'),
             patientPhone: selPt?.phone || (newPtForm.phone || '—'),
             dept: selPt?.dept || 'General',
-            fees: fees.map(f => ({ t: f.t, d: f.d, a: f.a })),
+            fees: feeRows,
+            ...(reportLineItems.length ? { reportLineItems } : {}),
             payMode: finalMode,
             payLabel: finalLabel,
             paySplits: finalSplits
@@ -222,120 +339,22 @@ const BillingPage = () => {
         addInvoice(newInv);
         setInvoices(getInvoices());
         closeModal();
-        showToast('Invoice INV-' + num + ' generated!');
+        toastApi.success(`Invoice INV-${num} generated!`);
     };
 
     const openPreview = (invId) => {
         const inv = invoices.find(i => i.id === invId);
         if (!inv) return;
-
-        const sC = inv.status === 'paid' ? '#16a34a' : '#d97706';
-        const sBg = inv.status === 'paid' ? '#f0fdf4' : '#fffbeb';
-        const sBd = inv.status === 'paid' ? '#dcfce7' : '#fde68a';
-        
-        const pm = inv.payMode || 'cash';
-        const pmLabel = inv.payLabel || (pm === 'cash' ? 'Cash' : pm === 'card' ? 'Card / Debit / Credit' : pm === 'upi' ? 'UPI / Online' : 'Split Payment');
-        const pmIcon = pm === 'cash' ? '💵' : pm === 'card' ? '💳' : pm === 'upi' ? '📱' : '⚡';
-        const pmC = pm === 'cash' ? '#16a34a' : pm === 'card' ? '#6366f1' : pm === 'upi' ? '#f59e0b' : '#1a6b8a';
-        const pmBg = pm === 'cash' ? '#f0fdf4' : pm === 'card' ? '#eef2ff' : pm === 'upi' ? '#fffbeb' : '#e0f7f6';
-        const pmBd = pm === 'cash' ? '#dcfce7' : pm === 'card' ? '#c7d2fe' : pm === 'upi' ? '#fde68a' : '#b2e8e8';
-
-        const feeRows = inv.fees.map((f, i) => `
-            <tr style="background:${i % 2 === 0 ? '#F8FAFC' : '#fff'}">
-                <td style="padding:11px 16px;font-size:13px;color:#1E293B;font-weight:600">${i + 1}</td>
-                <td style="padding:11px 16px;font-size:13px;color:#1E293B;font-weight:700">${f.t}</td>
-                <td style="padding:11px 16px;font-size:13px;color:#64748B">${f.d || '—'}</td>
-                <td style="padding:11px 16px;font-size:13px;color:#1E293B;font-weight:900;text-align:right">${inr(f.a)}</td>
-            </tr>
-        `).join('');
-
-        let splitHtml = '';
-        if (pm === 'split' && inv.paySplits) {
-            const s = inv.paySplits;
-            const cards = [
-                s.cash > 0 ? `<div style="flex:1;text-align:center;padding:12px 8px;background:#fff;border-radius:10px;border:1px solid #E2E8F0"><div style="font-size:22px;margin-bottom:4px">💵</div><div style="font-size:11px;color:#64748B;font-weight:600;margin-bottom:3px">Cash</div><div style="font-size:14px;font-weight:900;color:#1E293B">${inr(s.cash)}</div></div>` : '',
-                s.upi > 0 ? `<div style="flex:1;text-align:center;padding:12px 8px;background:#fff;border-radius:10px;border:1px solid #E2E8F0"><div style="font-size:22px;margin-bottom:4px">📱</div><div style="font-size:11px;color:#64748B;font-weight:600;margin-bottom:3px">UPI</div><div style="font-size:14px;font-weight:900;color:#1E293B">${inr(s.upi)}</div></div>` : '',
-                s.card > 0 ? `<div style="flex:1;text-align:center;padding:12px 8px;background:#fff;border-radius:10px;border:1px solid #E2E8F0"><div style="font-size:22px;margin-bottom:4px">💳</div><div style="font-size:11px;color:#64748B;font-weight:600;margin-bottom:3px">Card</div><div style="font-size:14px;font-weight:900;color:#1E293B">${inr(s.card)}</div></div>` : ''
-            ].filter(Boolean).join('');
-            
-            if (cards) {
-                splitHtml = `<div style="margin-top:14px;padding:16px 20px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px"><div style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.12em;color:#0284c7;margin-bottom:12px">Split Payment Breakdown</div><div style="display:flex;gap:12px">${cards}</div></div>`;
-            }
-        }
-
-        const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Invoice ${inv.id} – ${inv.name}</title>
-<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:'Inter',system-ui,Arial,sans-serif;background:#fff;color:#1E293B;-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:A4;margin:0}.page{width:210mm;min-height:297mm;display:flex;flex-direction:column}.hdr{background:linear-gradient(135deg,#1a6b8a,#2ab5b5);padding:36px 48px 30px;color:#fff}.hdr-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:26px}.brand{font-size:30px;font-weight:900;letter-spacing:-1px}.brand span{opacity:.75}.inv-label{text-align:right}.inv-label h1{font-size:26px;font-weight:900;color:#fff}.inv-label .num{font-size:14px;font-weight:700;color:rgba(255,255,255,.7);margin-top:4px}.hdr-meta{display:flex;gap:44px}.mg label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:rgba(255,255,255,.6);display:block;margin-bottom:3px}.mg p{font-size:13px;font-weight:700;color:#fff}.pill{display:inline-block;padding:4px 13px;border-radius:999px;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.06em}.body{padding:34px 48px;flex:1}.ig{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-bottom:28px}.ib{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;padding:18px 20px}.ibt{display:flex;align-items:center;gap:7px;margin-bottom:13px}.ibt .dot{width:8px;height:8px;border-radius:50%;background:linear-gradient(135deg,#1a6b8a,#2ab5b5)}.ibt span{font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.12em;color:#94A3B8}.ir{display:flex;justify-content:space-between;margin-bottom:7px}.ir:last-child{margin-bottom:0}.ir .l{font-size:11px;font-weight:600;color:#94A3B8;width:90px;flex-shrink:0}.ir .v{font-size:12px;font-weight:700;color:#1E293B;text-align:right;flex:1}.st{font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:.1em;color:#94A3B8;margin-bottom:12px}table{width:100%;border-collapse:collapse;border-radius:12px;overflow:hidden;border:1px solid #E2E8F0}thead tr{background:linear-gradient(135deg,#1a6b8a,#2ab5b5)}thead th{padding:12px 16px;text-align:left;font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.1em;color:rgba(255,255,255,.9)}thead th:last-child{text-align:right}tfoot td{padding:13px 16px;font-size:13px;font-weight:900;background:linear-gradient(135deg,#1a6b8a,#2ab5b5);color:#fff;text-align:right}tfoot td:first-child{text-align:left;font-weight:700;color:rgba(255,255,255,.85)}.pm-box{margin-top:18px;padding:16px 20px;border-radius:14px;display:flex;align-items:center;justify-content:space-between}.ftr{padding:20px 48px 26px;border-top:1px solid #E2E8F0;margin-top:auto}.ftr-inner{display:flex;align-items:center;justify-content:space-between}.note{font-size:11px;color:#94A3B8;max-width:340px;line-height:1.65}.pw{text-align:right}.pw-lbl{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.14em;color:#94A3B8;margin-bottom:3px}.pw-brand{font-size:17px;font-weight:900;letter-spacing:-0.4px;color:#1E293B}.pw-brand span{background:linear-gradient(135deg,#1a6b8a,#2ab5b5);-webkit-background-clip:text;-webkit-text-fill-color:transparent}.pw-tag{font-size:10px;color:#94A3B8;margin-top:2px}</style></head>
-<body><div class="page">
-<div class="hdr">
-  <div class="hdr-top">
-    <div>
-      <div class="brand">Med<span>oho</span></div>
-      <div style="font-size:12px;font-weight:600;color:rgba(255,255,255,.65);margin-top:5px">${inv.hospName}</div>
-      <div style="font-size:11px;color:rgba(255,255,255,.5);margin-top:2px">${inv.hospAddr}</div>
-      <div style="font-size:11px;color:rgba(255,255,255,.5);margin-top:2px">${inv.hospPhone}</div>
-    </div>
-    <div class="inv-label">
-      <h1>INVOICE</h1><div class="num">${inv.id}</div>
-      <div style="margin-top:10px"><span class="pill" style="background:${sBg};color:${sC};border:1.5px solid ${sBd}">${inv.status.toUpperCase()}</span></div>
-    </div>
-  </div>
-  <div class="hdr-meta">
-    <div class="mg"><label>Invoice Date</label><p>${inv.date}</p></div>
-    <div class="mg"><label>Attending Doctor</label><p>${inv.docName}</p></div>
-    <div class="mg"><label>Department</label><p>${inv.dept}</p></div>
-  </div>
-</div>
-<div class="body">
-  <div class="ig">
-    <div class="ib">
-      <div class="ibt"><div class="dot"></div><span>Patient Information</span></div>
-      <div class="ir"><span class="l">Name</span><span class="v">${inv.name}</span></div>
-      <div class="ir"><span class="l">Patient ID</span><span class="v">${inv.patientId}</span></div>
-      <div class="ir"><span class="l">Age</span><span class="v">${inv.patientAge} yrs</span></div>
-      <div class="ir"><span class="l">Gender</span><span class="v">${inv.patientGender}</span></div>
-      <div class="ir"><span class="l">Phone</span><span class="v">${inv.patientPhone}</span></div>
-    </div>
-    <div class="ib">
-      <div class="ibt"><div class="dot"></div><span>Billing Summary</span></div>
-      <div class="ir"><span class="l">Invoice No.</span><span class="v">${inv.id}</span></div>
-      <div class="ir"><span class="l">Issue Date</span><span class="v">${inv.date}</span></div>
-      <div class="ir"><span class="l">Status</span><span class="v"><span class="pill" style="padding:2px 10px;font-size:10px;background:${sBg};color:${sC};border:1px solid ${sBd}">${inv.status}</span></span></div>
-      <div class="ir"><span class="l">Payment via</span><span class="v"><span class="pill" style="padding:2px 10px;font-size:10px;background:${pmBg};color:${pmC};border:1px solid ${pmBd}">${pmIcon} ${pmLabel}</span></span></div>
-      <div class="ir" style="margin-top:10px;padding-top:10px;border-top:1px solid #E2E8F0"><span class="l" style="font-weight:900;color:#1E293B;font-size:13px">Total</span><span class="v" style="font-size:16px;font-weight:900;color:#1a6b8a">${inr(inv.amount)}</span></div>
-    </div>
-  </div>
-  <div class="st">Fee Breakdown</div>
-  <table><thead><tr><th style="width:40px">#</th><th>Fee Type</th><th>Description</th><th style="text-align:right">Amount</th></tr></thead><tbody>${feeRows}</tbody><tfoot><tr><td colspan="3">Total Amount</td><td>${inr(inv.amount)}</td></tr></tfoot></table>
-  <div class="pm-box" style="background:${pmBg};border:1.5px solid ${pmBd}">
-    <div style="display:flex;align-items:center;gap:14px">
-      <div style="font-size:28px">${pmIcon}</div>
-      <div>
-        <div style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.12em;color:${pmC};margin-bottom:5px">Payment Mode</div>
-        <div style="font-size:15px;font-weight:900;color:#1E293B">${pmLabel}</div>
-        <div style="font-size:11px;font-weight:600;color:#64748B;margin-top:2px">Payment received via ${pmLabel}</div>
-      </div>
-    </div>
-    <div style="text-align:right">
-      <div style="font-size:10px;font-weight:600;color:#94A3B8;margin-bottom:3px">Amount Paid</div>
-      <div style="font-size:22px;font-weight:900;color:${pmC}">${inr(inv.amount)}</div>
-    </div>
-  </div>
-  ${splitHtml}
-</div>
-<div class="ftr">
-  <div class="ftr-inner">
-    <div class="note"><b>Note</b>This is a computer-generated invoice and does not require a physical signature. For queries, contact ${inv.hospPhone}.</div>
-    <div class="pw">
-      <div class="pw-lbl">Powered by</div>
-      <div class="pw-brand">Med<span>oho</span></div>
-      <div class="pw-tag">Healthcare Management Platform</div>
-    </div>
-  </div>
-</div>
-</div></body></html>`;
-
-        setPreviewHtml(html);
+        setPreviewHtml(buildInvoicePreviewHtml(inv));
         setPreviewInv(inv);
+    };
+
+    const openReportPreview = (inv, report) => {
+        setReportPreview({
+            invoiceId: inv?.id,
+            patientName: inv?.name || 'Patient',
+            reportName: report?.name || 'Report'
+        });
     };
 
     const downloadCurrentInvoice = () => {
@@ -350,10 +369,10 @@ const BillingPage = () => {
     };
 
     const ptFiltered = ptSearch
-        ? PATIENTS.filter((p) =>
+        ? billingDirectoryPatients.filter((p) =>
               matchesMultiWordQuery(`${p.name} ${p.id} ${p.phone ?? ''} ${p.dept ?? ''}`, ptSearch)
           )
-        : PATIENTS;
+        : billingDirectoryPatients;
 
     const filteredInvoices = useMemo(() => {
         return invoices.filter((inv) => {
@@ -379,14 +398,6 @@ const BillingPage = () => {
                 onClose={() => setExportPickerOpen(false)}
                 onConfirm={({ preset }) => void exportToExcel(preset)}
             />
-
-            {/* Toast */}
-            {toastMsg && (
-                <div className="fixed bottom-4 left-4 right-4 z-[200] flex items-center justify-center gap-2.5 rounded-2xl border-2 border-white bg-[#10b981] px-5 py-3 text-[13px] font-medium text-white shadow-[0_8px_24px_rgba(16,185,129,0.3)] animate-fade-in-up sm:left-auto sm:right-6 sm:justify-start">
-                    <CheckCircle2 size={16} strokeWidth={2.5} />
-                    <span>{toastMsg}</span>
-                </div>
-            )}
 
             <div className="mb-6 flex w-full min-w-0 flex-col items-stretch justify-between gap-4 pb-1 sm:mb-8 md:flex-row md:items-end">
                 <div className="min-w-0">
@@ -507,63 +518,133 @@ const BillingPage = () => {
                             <span className="mt-2 block text-[12px] font-normal text-[#94A3B8]">Try another date, name, or payment status</span>
                         </div>
                     ) : (
-                        filteredInvoices.map((inv, idx) => (
-                            <div
-                                key={inv.id}
-                                className={`flex flex-col gap-3 p-4 transition-colors hover:bg-[#F8FAFC] sm:flex-row sm:items-center sm:gap-3 sm:px-5 md:px-6 lg:px-7 sm:py-[18px] ${
-                                    idx !== filteredInvoices.length - 1 ? 'border-b border-[#F1F5F9]' : ''
-                                }`}
-                            >
-                                <div className="min-w-0 flex-1">
-                                    <div className="truncate text-[14px] font-bold text-[#1E293B]">
-                                        {inv.name || '—'}
-                                    </div>
-                                    <div className="mt-1 text-sm font-medium leading-snug text-[#64748B] sm:truncate">
-                                        {inv.id}
-                                        {' '}
-                                        · {displayInvoiceDate(inv.date)} ·
-                                        {inv.payMode === 'cash'
-                                            ? ' 💵'
-                                            : inv.payMode === 'card'
-                                              ? ' 💳'
-                                              : inv.payMode === 'upi'
-                                                ? ' 📱'
-                                                : ' ⚡'}{' '}
-                                        {inv.payLabel || 'Cash'}
-                                    </div>
-                                </div>
-                                <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-2.5 md:gap-3">
-                                    <span className="shrink-0 text-[15px] font-semibold tabular-nums text-[#1E293B] sm:mr-1 md:mr-2">
-                                        {inr(inv.amount)}
-                                    </span>
-                                    <span
-                                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
-                                            inv.status === 'paid'
-                                                ? 'bg-[#f0fdf4] text-[#16a34a] border-[#dcfce7]'
-                                                : 'bg-[#fffbeb] text-[#d97706] border-[#fde68a]'
-                                        }`}
-                                    >
-                                        {inv.status}
-                                    </span>
-                                    {inv.status === 'pending' && (
-                                        <button
-                                            type="button"
-                                            onClick={() => markAsPaid(inv.id)}
-                                            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#64748B] transition-colors hover:border-[#10b981] hover:bg-[#f0fdf4] hover:text-[#059669]"
-                                        >
-                                            <CheckCircle2 size={14} /> <span className="hidden sm:inline">Mark Paid</span><span className="sm:hidden">Paid</span>
-                                        </button>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => openPreview(inv.id)}
-                                        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#64748B] transition-colors hover:border-[#1a6b8a] hover:bg-[#f0f9fb] hover:text-[#1a6b8a]"
-                                    >
-                                        <Eye size={14} /> View
-                                    </button>
-                                </div>
+                        <>
+                            <div className="hidden sm:grid sm:grid-cols-[minmax(0,1fr)_100px_minmax(120px,auto)] sm:items-center sm:gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-5 py-2.5 text-[10px] font-black uppercase tracking-widest text-[#64748B] md:px-6 lg:px-7">
+                                <span>Patient / invoice</span>
+                                <span className="text-center">Items</span>
+                                <span className="text-right pr-2">Amount &amp; actions</span>
                             </div>
-                        ))
+                            {filteredInvoices.map((inv, idx) => {
+                                const reports = getReportLineItems(inv);
+                                const reportCount = reports.length;
+                                const expanded = !!expandedInvoiceIds[inv.id];
+                                return (
+                                    <div key={inv.id} className="border-b border-[#F1F5F9] last:border-b-0">
+                                        <div
+                                            className={`flex flex-col gap-3 p-4 transition-colors hover:bg-[#F8FAFC] sm:grid sm:grid-cols-[minmax(0,1fr)_100px_minmax(120px,auto)] sm:items-center sm:gap-3 sm:px-5 md:px-6 lg:px-7 sm:py-[18px]`}
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                                    <span className="truncate text-[14px] font-bold text-[#1E293B]">
+                                                        {inv.name || '—'}
+                                                    </span>
+                                                    {inv.fromLabModule && (
+                                                        <span className="shrink-0 rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-teal-800">
+                                                            Lab
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="mt-1 text-sm font-medium leading-snug text-[#64748B] sm:truncate">
+                                                    {inv.id}
+                                                    {' '}
+                                                    · {displayInvoiceDate(inv.date)} ·
+                                                    {inv.payMode === 'cash'
+                                                        ? ' 💵'
+                                                        : inv.payMode === 'card'
+                                                          ? ' 💳'
+                                                          : inv.payMode === 'upi'
+                                                            ? ' 📱'
+                                                            : ' ⚡'}{' '}
+                                                    {inv.payLabel || 'Cash'}
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center justify-start sm:justify-center">
+                                                {reportCount > 0 ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setExpandedInvoiceIds((m) => ({
+                                                                ...m,
+                                                                [inv.id]: !m[inv.id]
+                                                            }))
+                                                        }
+                                                        title={`${reportCount} reports — click to ${expanded ? 'hide' : 'show'} list; use View for full bill`}
+                                                        className="inline-flex h-10 min-w-[2.75rem] items-center justify-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-[#1a6b8a] shadow-sm transition-colors hover:border-[#1a6b8a]/40 hover:bg-[#f0f9fb]"
+                                                        aria-expanded={expanded}
+                                                        aria-label={`${reportCount} reports, expand list`}
+                                                    >
+                                                        <span className="text-[16px] font-black tabular-nums leading-none">{reportCount}</span>
+                                                        <ChevronDown
+                                                            size={15}
+                                                            strokeWidth={2.5}
+                                                            className={`shrink-0 text-[#94A3B8] transition-transform ${expanded ? 'rotate-180' : ''}`}
+                                                        />
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-center text-[12px] font-semibold text-[#94A3B8]">—</span>
+                                                )}
+                                            </div>
+                                            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end sm:gap-2.5 md:gap-3">
+                                                <span className="shrink-0 text-[15px] font-semibold tabular-nums text-[#1E293B] sm:mr-1 md:mr-2">
+                                                    {inr(inv.amount)}
+                                                </span>
+                                                <span
+                                                    className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
+                                                        inv.status === 'paid'
+                                                            ? 'bg-[#f0fdf4] text-[#16a34a] border-[#dcfce7]'
+                                                            : 'bg-[#fffbeb] text-[#d97706] border-[#fde68a]'
+                                                    }`}
+                                                >
+                                                    {inv.status}
+                                                </span>
+                                                {inv.status === 'pending' && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => markAsPaid(inv.id)}
+                                                        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#64748B] transition-colors hover:border-[#10b981] hover:bg-[#f0fdf4] hover:text-[#059669]"
+                                                    >
+                                                        <CheckCircle2 size={14} />{' '}
+                                                        <span className="hidden sm:inline">Mark Paid</span>
+                                                        <span className="sm:hidden">Paid</span>
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openPreview(inv.id)}
+                                                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#64748B] transition-colors hover:border-[#1a6b8a] hover:bg-[#f0f9fb] hover:text-[#1a6b8a]"
+                                                >
+                                                    <Eye size={14} /> View
+                                                </button>
+                                            </div>
+                                        </div>
+                                        {expanded && reportCount > 0 && (
+                                            <div className="border-t border-[#F1F5F9] bg-[#F8FAFC]/90 px-4 py-3 sm:px-7">
+                                                <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-[#64748B]">
+                                                    Reports on this bill
+                                                </p>
+                                                <ul className="grid gap-1.5 sm:grid-cols-2">
+                                                    {reports.map((r, ri) => (
+                                                        <li
+                                                            key={`${inv.id}-r-${ri}`}
+                                                            className="flex items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[13px]"
+                                                        >
+                                                            <span className="min-w-0 truncate font-semibold text-[#1E293B]">{r.name}</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => openReportPreview(inv, r)}
+                                                                className="shrink-0 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1a6b8a] hover:bg-[#f0f9fb] hover:border-[#1a6b8a]/40"
+                                                            >
+                                                                View
+                                                            </button>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </>
                     )}
                 </div>
             </div>
@@ -593,8 +674,39 @@ const BillingPage = () => {
                         <div className="p-4 px-6 border-t border-[#E2E8F0] bg-white rounded-b-[24px] flex items-center justify-end gap-3 shrink-0">
                             <button onClick={() => { setPreviewHtml(null); setPreviewInv(null); }} className="px-5 py-2.5 rounded-[12px] text-[13px] font-bold text-[#64748B] border border-transparent hover:bg-[#F8FAFC] hover:border-[#E2E8F0] transition-colors">Close</button>
                             <button onClick={downloadCurrentInvoice} className="flex items-center gap-2 bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5] text-white border-none py-2.5 px-6 rounded-[12px] text-[13px] font-bold shadow-sm transition-transform hover:-translate-y-px">
-                                <Download size={15} strokeWidth={2.5} /> Download PDF
+                                <Download size={15} strokeWidth={2.5} /> Download bill
                             </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {reportPreview && (
+                <div className="fixed inset-0 z-[260] flex items-center justify-center bg-slate-900/45 p-3 sm:p-5">
+                    <div className="w-full max-w-[560px] overflow-hidden rounded-2xl bg-white shadow-2xl">
+                        <div className="flex items-center justify-between bg-gradient-to-br from-[#1a6b8a] to-[#2ab5b5] px-5 py-4 text-white">
+                            <div>
+                                <h3 className="text-[16px] font-black">Report View</h3>
+                                <p className="text-[12px] font-medium text-white/80">{reportPreview.invoiceId} • {reportPreview.patientName}</p>
+                            </div>
+                            <button type="button" onClick={() => setReportPreview(null)} className="rounded-lg bg-white/10 p-1.5 hover:bg-white/20">
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <div className="space-y-3 p-5">
+                            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                                <p className="text-[11px] font-black uppercase tracking-wider text-[#64748B]">Report name</p>
+                                <p className="mt-1 text-[16px] font-bold text-[#1E293B]">{reportPreview.reportName}</p>
+                            </div>
+                            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                                <p className="text-sm font-semibold text-[#475569]">Show report upload</p>
+                                <p className="mt-1 text-[12px] text-[#64748B]">This is report preview panel, not invoice preview.</p>
+                            </div>
+                            <div className="flex justify-end">
+                                <button type="button" onClick={() => setReportPreview(null)} className="rounded-lg border border-[#E2E8F0] px-4 py-2 text-[12px] font-bold text-[#1E293B] hover:bg-[#F8FAFC]">
+                                    Close
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>

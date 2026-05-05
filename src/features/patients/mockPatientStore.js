@@ -1,6 +1,8 @@
 // mockPatientStore.js
 // Stores mock patient data in localStorage for persistence during development
 
+import { notifyAdded } from '../../utils/appToast';
+
 const STORAGE_KEY = 'medoho_mock_patients';
 
 const emitPatientsChanged = () => {
@@ -8,6 +10,33 @@ const emitPatientsChanged = () => {
         window.dispatchEvent(new CustomEvent('medoho-patients-changed'));
     }
 };
+
+function isStorageQuotaError(e) {
+    return Boolean(e && (e.name === 'QuotaExceededError' || e.code === 22));
+}
+
+/** Persists patients; on quota, retry without `preview` on reports (base64 is the usual culprit). */
+function persistPatientList(patients) {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(patients));
+        return;
+    } catch (e) {
+        if (!isStorageQuotaError(e)) throw e;
+    }
+    const withoutPreviews = patients.map((p) => ({
+        ...p,
+        reports: (Array.isArray(p.reports) ? p.reports : []).map((r) => {
+            if (!r || typeof r !== 'object') return r;
+            const { preview, ...rest } = r;
+            return rest;
+        })
+    }));
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(withoutPreviews));
+    } catch (e2) {
+        if (!isStorageQuotaError(e2)) throw e2;
+    }
+}
 
 const defaultPatients = [
     {
@@ -247,6 +276,19 @@ export async function readReportFilePreview(file) {
     return null;
 }
 
+/** Shrink lab report row before saving on patient. Keep small PDF data URLs so Report Details can show without re-fetching the lab order. */
+export function labReportForPatientStore(report) {
+    if (!report || typeof report !== 'object') return report;
+    const { preview, ...rest } = report;
+    if (typeof preview === 'string' && preview.startsWith('data:application/pdf')) {
+        const approxBytes = Math.floor((preview.length * 3) / 4);
+        if (approxBytes > 0 && approxBytes <= MAX_PDF_PREVIEW_BYTES) {
+            return { ...rest, preview };
+        }
+    }
+    return rest;
+}
+
 /**
  * Turns registration step File map into serializable report rows for localStorage
  * (images get base64 preview so they still open in Report Details after reload).
@@ -289,7 +331,7 @@ function normalizePatient(p) {
 export const getPatientList = () => {
     const data = localStorage.getItem(STORAGE_KEY);
     if (!data) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultPatients));
+        persistPatientList(defaultPatients);
         return defaultPatients.map(normalizePatient);
     }
     try {
@@ -320,8 +362,9 @@ export const addPatient = (patientData) => {
     });
 
     patients.unshift(newPatient);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(patients));
+    persistPatientList(patients);
     emitPatientsChanged();
+    notifyAdded('Patient');
     return newPatient;
 };
 
@@ -331,7 +374,7 @@ export const updatePatient = (id, updatedData) => {
     if (index !== -1) {
         const merged = { ...patients[index], ...updatedData };
         patients[index] = normalizePatient(merged);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(patients));
+        persistPatientList(patients);
         emitPatientsChanged();
     }
 };
@@ -349,7 +392,35 @@ export const addReportToPatient = (patientId, report) => {
     };
 
     patients[index] = normalizePatient(updatedPatient);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(patients));
+    persistPatientList(patients);
     emitPatientsChanged();
     return patients[index];
+};
+
+export const updateReportInPatient = (patientId, reportId, patch) => {
+    const patients = getPatientList();
+    const index = patients.findIndex((p) => p.id === patientId);
+    if (index === -1) return null;
+    const reports = Array.isArray(patients[index].reports) ? patients[index].reports : [];
+    const reportIndex = reports.findIndex((r) => r?.id === reportId);
+    if (reportIndex === -1) return null;
+    const nextReports = [...reports];
+    nextReports[reportIndex] = { ...nextReports[reportIndex], ...patch };
+    patients[index] = normalizePatient({ ...patients[index], reports: nextReports });
+    persistPatientList(patients);
+    emitPatientsChanged();
+    return nextReports[reportIndex];
+};
+
+export const removeReportFromPatient = (patientId, reportId) => {
+    const patients = getPatientList();
+    const index = patients.findIndex((p) => p.id === patientId);
+    if (index === -1) return false;
+    const reports = Array.isArray(patients[index].reports) ? patients[index].reports : [];
+    const nextReports = reports.filter((r) => r?.id !== reportId);
+    if (nextReports.length === reports.length) return false;
+    patients[index] = normalizePatient({ ...patients[index], reports: nextReports });
+    persistPatientList(patients);
+    emitPatientsChanged();
+    return true;
 };

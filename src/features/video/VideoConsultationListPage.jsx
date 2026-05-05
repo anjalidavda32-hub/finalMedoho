@@ -149,11 +149,10 @@ const VideoConsultationListPage = () => {
                 {/* Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-10">
                     <div>
-                        <h1 className="text-4xl font-black text-[#1E293B] tracking-tight mb-2 flex items-center gap-3">
+                        <h1 className="text-4xl font-black text-[#1E293B] tracking-tight flex items-center gap-3">
                             <Video className="text-brand-start" size={36} />
                             Video Consultations
                         </h1>
-                        <p className="text-[#64748B] font-medium text-lg">Manage and respond to virtual clinical sessions in real-time.</p>
                     </div>
                     <button 
                         type="button"

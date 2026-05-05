@@ -317,15 +317,7 @@ const TodayAppointmentsPage = () => {
                 {/* Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 md:gap-5 mb-6 lg:mb-8">
                     <div>
-                        <div className="flex items-center gap-2 mb-2">
-                            <span className="px-3 py-1 bg-brand-start/10 text-brand-start rounded-full text-[10px] font-black uppercase tracking-widest">
-                                Appointment Module
-                            </span>
-                        </div>
-                        <h1 className="text-3xl font-black text-[#1E293B] tracking-tight mb-2">Patient Appointments</h1>
-                        <p className="text-[#64748B] font-medium flex items-center gap-2">
-                            <Calendar size={16} /> Manage all patient visits and consultations
-                        </p>
+                        <h1 className="text-3xl font-black text-[#1E293B] tracking-tight">Patient Appointments</h1>
                     </div>
                     <div className="w-full md:w-auto flex flex-col items-stretch md:items-end gap-2.5">
                         <div className="w-full md:w-auto grid grid-cols-1 lg:grid-cols-[auto_auto] gap-2.5">

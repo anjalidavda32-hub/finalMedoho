@@ -10,13 +10,24 @@ import {
     LayoutGrid, Wallet, Banknote,
     Weight
 } from 'lucide-react';
-import { getPatientById, updatePatient, getPatientList, readReportFilePreview } from './mockPatientStore';
+import { notifyDeleted } from '../../utils/appToast';
+import { getPatientById, updatePatient, getPatientList, readReportFilePreview, updateReportInPatient, removeReportFromPatient } from './mockPatientStore';
 import { addPrescriptionFromPatientProfile } from '../prescriptions/mockPrescriptionStore';
 import { getFollowUpList, updateFollowUp } from '../follow-ups/mockFollowUpStore';
 import { createReferralFromPatientProfile, createReferral } from '../referrals/mockReferralsStore';
 import { addInvoice } from '../billing/mockBillingStore';
+import { formatAttendingDoctorName, patientBillToInvoice } from '../billing/patientBillToInvoice';
 import { getOrganizationProfile } from '../kyc/mockKycStore';
+import { getStaffList } from '../staff/mockStaffStore';
 import { exportPatientRecordPdf } from '../../utils/patientRecordPdf';
+import AppointmentReportsSection from '../lab-reports/components/AppointmentReportsSection';
+import {
+    mergeLabRequestWithLocalOverrides,
+    normalizeUploadedReports,
+    useLabReports
+} from '../lab-reports/LabReportsContext';
+import GeneratedLabReportPreview from '../lab-reports/components/GeneratedLabReportPreview';
+import { useLabReportDocumentModel } from '../lab-reports/useLabReportDocumentModel';
 
 function readHospitalProfileLocal() {
     try {
@@ -27,14 +38,6 @@ function readHospitalProfileLocal() {
         return null;
     }
 }
-
-/** Name on a prescription/invoice line: value on the record, else patient's doctor, else em dash (no placeholder labels). */
-const formatAttendingDoctorName = (recordDoctorName, patientDoctorName) => {
-    const a = (recordDoctorName ?? '').trim();
-    if (a) return a;
-    const b = (patientDoctorName ?? '').trim();
-    return b || '—';
-};
 
 /** Letterhead for print/PDF — onboarding `hospitalProfile` first, else Organization profile */
 function buildHospitalLetterhead() {
@@ -56,64 +59,6 @@ function buildHospitalLetterhead() {
     const regNo = (hp?.regNo || org?.registrationNumber || '').trim();
     return { name, tagline, address, phone, email, regNo };
 }
-
-const billToBillingInvoice = (patient, bill) => {
-    const payModeRaw = String(bill?.paymentMode || '').toLowerCase();
-    const payMode =
-        payModeRaw === 'split' ? 'split' : payModeRaw === 'upi' ? 'upi' : payModeRaw === 'card' ? 'card' : 'cash';
-
-    const payLabel =
-        payMode === 'cash'
-            ? 'Cash'
-            : payMode === 'card'
-                ? 'Card / Debit / Credit'
-                : payMode === 'upi'
-                    ? 'UPI / Online'
-                    : 'Split Payment';
-
-    const paySplits =
-        payMode === 'split' && Array.isArray(bill?.splitPayments)
-            ? bill.splitPayments.reduce(
-                (acc, s) => {
-                    const mode = String(s?.mode || '').toLowerCase();
-                    const amt = Number(s?.amount) || 0;
-                    if (mode.includes('cash')) acc.cash += amt;
-                    else if (mode.includes('upi')) acc.upi += amt;
-                    else if (mode.includes('card')) acc.card += amt;
-                    return acc;
-                },
-                { cash: 0, upi: 0, card: 0 }
-            )
-            : null;
-
-    const fees = (bill?.items || []).map((i) => ({
-        t: i?.type || 'Other Charges',
-        d: i?.desc || '',
-        a: Number(i?.price) || 0
-    }));
-
-    return {
-        id: bill?.id,
-        name: patient?.name || bill?.patientName || 'Patient',
-        date: bill?.date || new Date().toISOString().split('T')[0],
-        amount: Number(bill?.total) || fees.reduce((s, f) => s + (Number(f.a) || 0), 0),
-        status: String(bill?.status || '').toLowerCase() === 'paid' ? 'paid' : 'pending',
-        docName: formatAttendingDoctorName(bill?.doctorName, patient?.doctorName),
-        hospName: bill?.hospitalName || patient?.hospitalName || 'Medoho Health Clinic',
-        hospAddr: bill?.address || bill?.hospitalAddress || patient?.hospitalAddress || '—',
-        patientAddr: bill?.patientAddress || patient?.address || '—',
-        hospPhone: bill?.phone || patient?.phone || '—',
-        patientId: patient?.id || '—',
-        patientAge: patient?.age ?? '—',
-        patientGender: patient?.gender ?? '—',
-        patientPhone: patient?.phone ?? '—',
-        dept: patient?.dept || patient?.department || 'General',
-        fees,
-        payMode,
-        payLabel,
-        paySplits
-    };
-};
 
 const MEDICINES_LIST = [
     'Paracetamol 500mg', 'Amoxicillin 250mg', 'Ibuprofen 400mg',
@@ -279,6 +224,8 @@ const PatientProfilePage = () => {
     /** When set, prescription modal opens in edit mode for this record */
     const [editingPrescription, setEditingPrescription] = useState(null);
     const [showAddReportModal, setShowAddReportModal] = useState(false);
+    /** Lab visit request panel (list + request form); hidden until user taps Request report. */
+    const [showLabRequestsPanel, setShowLabRequestsPanel] = useState(false);
     const [showAddFollowUpModal, setShowAddFollowUpModal] = useState(false);
     const [showAddReferralModal, setShowAddReferralModal] = useState(false);
     const [showAddBillModal, setShowAddBillModal] = useState(false);
@@ -292,6 +239,7 @@ const PatientProfilePage = () => {
     const [showAllBills, setShowAllBills] = useState(false);
     const [showAllReferrals, setShowAllReferrals] = useState(false);
     const [showAllFollowUps, setShowAllFollowUps] = useState(false);
+    const { reportsByPatient, replaceRequestReport, removeRequestReport, requestsToday } = useLabReports();
 
     const [letterhead, setLetterhead] = useState(() => buildHospitalLetterhead());
     const [pdfBusy, setPdfBusy] = useState(false);
@@ -308,16 +256,27 @@ const PatientProfilePage = () => {
     }, []);
 
     useEffect(() => {
-        const data = getPatientById(id);
-        if (data) {
-            setPatient({
-                ...data,
-                bills: data.bills || [],
-                referrals: data.referrals || [],
-                prescriptions: data.prescriptions || []
-            });
-        }
+        const syncPatient = () => {
+            const data = getPatientById(id);
+            if (data) {
+                setPatient({
+                    ...data,
+                    bills: data.bills || [],
+                    referrals: data.referrals || [],
+                    prescriptions: data.prescriptions || []
+                });
+            }
+        };
+        syncPatient();
+        window.addEventListener('medoho-patients-changed', syncPatient);
+        return () => window.removeEventListener('medoho-patients-changed', syncPatient);
     }, [id]);
+
+    useEffect(() => {
+        if (activeSection !== 'reports') {
+            setShowLabRequestsPanel(false);
+        }
+    }, [activeSection]);
 
     const printSnapshot = useMemo(() => {
         if (!patient) {
@@ -341,6 +300,98 @@ const PatientProfilePage = () => {
             '—';
         return { latestRx, meds, latestBill, dept };
     }, [patient]);
+
+    const labRequestMatchesPatient = (req, p) => {
+        if (!p?.id || !req) return false;
+        const pid = String(p.id);
+        const altPid = String(p.patientId || p.patientID || '');
+        const rid = String(req.patientId || '');
+        if (rid && (rid === pid || (altPid && rid === altPid))) return true;
+        const a = String(req.patientName || '').trim().toLowerCase();
+        const b = String(p.name || '').trim().toLowerCase();
+        return Boolean(a && b && a === b);
+    };
+
+    /** Final PDFs on completed lab orders (reads disk overrides so submit shows without navigation). */
+    const labOrderMedicalReports = useMemo(() => {
+        if (!patient?.id) return [];
+        const list = Array.isArray(requestsToday) ? requestsToday : [];
+        const out = [];
+        const seen = new Set();
+        list.forEach((raw) => {
+            const req = mergeLabRequestWithLocalOverrides(raw);
+            if (!labRequestMatchesPatient(req, patient)) return;
+            const st = String(req.status || req.workflowStatus || '').toLowerCase().replace(/\s+/g, '_');
+            if (st !== 'completed' && st !== 'done') return;
+            const uploads = normalizeUploadedReports(req);
+            const last = uploads.at(-1) || req.uploadedReport;
+            if (!last?.id || seen.has(last.id)) return;
+            seen.add(last.id);
+            out.push({
+                ...last,
+                linkedLabRequestId: last.linkedLabRequestId || req.id
+            });
+        });
+        return out;
+    }, [patient, requestsToday]);
+
+    const visibleMedicalReports = useMemo(() => {
+        const fromPatient = Array.isArray(patient?.reports) ? patient.reports : [];
+        const fromLab = Array.isArray(reportsByPatient?.[patient?.id])
+            ? reportsByPatient[patient.id]
+                .filter((row) => row?.status === 'completed' && row?.report)
+                .map((row) => row.report)
+            : [];
+        const seen = new Set();
+        const merged = [...fromLab, ...labOrderMedicalReports, ...fromPatient].filter((rep) => {
+            const key = rep?.id || rep?.linkedLabRequestId || rep?.name;
+            if (!key || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+        return merged;
+    }, [patient?.id, patient?.reports, reportsByPatient, labOrderMedicalReports]);
+
+    const handleReplaceMedicalReport = async (report, file) => {
+        if (!patient?.id || !report || !file) return;
+        if (report.linkedLabRequestId) {
+            await replaceRequestReport({
+                requestId: report.linkedLabRequestId,
+                patientId: patient.id,
+                testName: report.name || 'Lab report',
+                file,
+                notes: report.remarks || '',
+                replaceReportId: report.id
+            });
+            return;
+        }
+        const preview = await readReportFilePreview(file);
+        updateReportInPatient(patient.id, report.id, {
+            name: file.name,
+            fileName: file.name,
+            size: file?.size ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : report.size,
+            preview: preview || report.preview,
+            updatedAt: new Date().toISOString()
+        });
+    };
+
+    const handleDeleteMedicalReport = async (report) => {
+        if (!patient?.id || !report) return;
+        // Always remove local report row immediately for responsive UX.
+        removeReportFromPatient(patient.id, report.id);
+        notifyDeleted('Medical report');
+        if (report.linkedLabRequestId) {
+            try {
+                await removeRequestReport({
+                    requestId: report.linkedLabRequestId,
+                    patientId: patient.id,
+                    reportId: report.id
+                });
+            } catch {
+                // local delete already done; keep UI consistent in offline mode
+            }
+        }
+    };
 
     const handleDownloadPatientPdf = async () => {
         if (!patient?.id) return;
@@ -582,7 +633,7 @@ const PatientProfilePage = () => {
                                 </span>
                                 <span className={`text-[9px] font-black uppercase tracking-wider opacity-60 ${activeSection === section.id ? 'text-white' : 'text-slate-400'}`}>
                                     {section.id === 'pres' && `${(patient.prescriptions || []).length} Records`}
-                                    {section.id === 'reports' && `${(patient.reports || []).length} Documents`}
+                                    {section.id === 'reports' && `${visibleMedicalReports.length} Documents`}
                                     {section.id === 'followup' && (
                                         (patient.followUps || []).length > 0
                                             ? `Next: ${new Date(patient.followUps[0].date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
@@ -660,35 +711,75 @@ const PatientProfilePage = () => {
                         )}
                         {activeSection === 'reports' && (
                             <div className="space-y-6">
-                                <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
-                                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-[0.12em]">Medical History Reports</h4>
-                                    <button
-                                        onClick={() => setShowAddReportModal(true)}
-                                        className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
-                                    >
-                                        <Plus size={16} /> New Report
-                                    </button>
+                                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 pb-3 border-b border-slate-100">
+                                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-[0.12em] shrink-0">Medical History Reports</h4>
+                                    <div className="flex flex-wrap items-center justify-end gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowLabRequestsPanel((open) => !open)}
+                                            aria-expanded={showLabRequestsPanel}
+                                            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] border shadow-sm hover:scale-[1.02] transition-all ${
+                                                showLabRequestsPanel
+                                                    ? 'bg-slate-50 border-[#CBD5E1] text-[#1E293B] hover:border-[#94A3B8] hover:text-[#0F172A]'
+                                                    : 'bg-white border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] hover:border-[#CBD5E1]'
+                                            }`}
+                                        >
+                                            <ClipboardList size={16} className="shrink-0" />
+                                            {showLabRequestsPanel ? 'Close requests' : 'Request report'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowAddReportModal(true)}
+                                            className="bg-brand-gradient text-white flex items-center gap-2 px-5 py-2.5 rounded-xl font-extrabold text-[11px] uppercase tracking-[0.12em] shadow-lg shadow-brand-start/20 hover:scale-[1.02] transition-all"
+                                        >
+                                            <Plus size={16} /> New Report
+                                        </button>
+                                    </div>
                                 </div>
-                                <div className={`space-y-4 ${(patient.reports || []).length > 5 ? 'max-h-[700px] overflow-y-auto pr-2 custom-scrollbar' : ''}`}>
-                                    {(!patient.reports || patient.reports.length === 0) ? (
+                                {showLabRequestsPanel && (
+                                    <div className="rounded-[24px] border border-slate-100 bg-slate-50/40 p-4 sm:p-5">
+                                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.14em] mb-3">Lab requests for this visit</p>
+                                        <AppointmentReportsSection
+                                            appointment={{
+                                                appointmentRowId: `PT-APPT-${patient?.id || 'unknown'}`,
+                                                patientId: patient?.id || '',
+                                                id: patient?.id || '',
+                                                name: patient?.name || 'Unknown Patient',
+                                                age: patient?.age,
+                                                gender: patient?.gender,
+                                                department: patient?.department || patient?.doctorSpeciality || 'General Medicine'
+                                            }}
+                                            requestFormOpen={showLabRequestsPanel}
+                                            onRequestFormOpenChange={setShowLabRequestsPanel}
+                                        />
+                                    </div>
+                                )}
+                                <div className={`space-y-4 ${visibleMedicalReports.length > 5 ? 'max-h-[700px] overflow-y-auto pr-2 custom-scrollbar' : ''}`}>
+                                    {visibleMedicalReports.length === 0 ? (
                                         <div className="text-center py-20 border-2 border-dashed border-slate-100 rounded-[32px] text-slate-300 font-bold italic">
                                             No diagnostic reports uploaded yet.
                                         </div>
                                     ) : (
                                         <div className="space-y-4">
-                                            {[...patient.reports]
+                                            {[...visibleMedicalReports]
                                                 .sort((a, b) => new Date(b.date) - new Date(a.date))
-                                                .slice(0, showAllReports ? patient.reports.length : 3)
+                                                .slice(0, showAllReports ? visibleMedicalReports.length : 3)
                                                 .map((report) => (
-                                                    <ReportCard key={report.id} report={report} onView={() => setViewingReport(report)} />
+                                                    <ReportCard
+                                                        key={report.id}
+                                                        report={report}
+                                                        onView={() => setViewingReport(report)}
+                                                        onReplace={handleReplaceMedicalReport}
+                                                        onDelete={handleDeleteMedicalReport}
+                                                    />
                                                 ))}
 
-                                            {patient.reports.length > 3 && !showAllReports && (
+                                            {visibleMedicalReports.length > 3 && !showAllReports && (
                                                 <button
                                                     onClick={() => setShowAllReports(true)}
                                                     className="w-full py-4 mt-2 border-2 border-dashed border-slate-200 rounded-2xl text-[10px] font-black text-[#64748B] uppercase tracking-[0.15em] hover:border-brand-start hover:text-brand-start hover:bg-brand-50/50 transition-all"
                                                 >
-                                                    View {patient.reports.length - 3} More Report{patient.reports.length - 3 > 1 ? 's' : ''}
+                                                    View {visibleMedicalReports.length - 3} More Report{visibleMedicalReports.length - 3 > 1 ? 's' : ''}
                                                 </button>
                                             )}
                                         </div>
@@ -1263,7 +1354,7 @@ const PatientProfilePage = () => {
                     const updatedPatient = { ...patient, bills: updatedBills };
                     setPatient(updatedPatient);
                     updatePatient(patient.id, { bills: updatedBills });
-                    addInvoice(billToBillingInvoice(updatedPatient, newBill));
+                    addInvoice(patientBillToInvoice(updatedPatient, newBill));
                 }}
             />
 
@@ -1877,76 +1968,108 @@ const PrescriptionForm = ({ data, onUpdate }) => {
     );
 };
 
-const ReportCard = ({ report, onView }) => (
-    <div className="bg-slate-50/50 border border-slate-100 rounded-[20px] p-5 flex items-center justify-between hover:border-slate-200 transition-colors">
-        <div className="flex items-center gap-10">
-            <div className="w-28 pl-2">
-                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">DATE</p>
-                <p className="font-black text-[#1E293B] text-[13px]">{new Date(report.date).toLocaleDateString('en-GB')}</p>
+const ReportCard = ({ report, onView, onReplace, onDelete }) => {
+    const fileInputRef = useRef(null);
+    const onPickReplace = () => fileInputRef.current?.click();
+    const onFileSelected = (e) => {
+        const file = e.target.files?.[0];
+        if (!file || !onReplace) return;
+        onReplace(report, file);
+        e.target.value = '';
+    };
+    return (
+        <div className="bg-slate-50/50 border border-slate-100 rounded-[20px] p-5 flex items-center justify-between hover:border-slate-200 transition-colors">
+            <div className="flex items-center gap-10">
+                <div className="w-28 pl-2">
+                    <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">DATE</p>
+                    <p className="font-black text-[#1E293B] text-[13px]">{new Date(report.date).toLocaleDateString('en-GB')}</p>
+                </div>
+                <div className="w-px h-10 bg-slate-200"></div>
+                <div>
+                    <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">DOCUMENT NAME</p>
+                    <p className="font-black text-[#1E293B] text-[13px]">{report.name}</p>
+                </div>
             </div>
-            <div className="w-px h-10 bg-slate-200"></div>
-            <div>
-                <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-1.5">DOCUMENT NAME</p>
-                <p className="font-black text-[#1E293B] text-[13px]">{report.name}</p>
+            <div className="flex items-center gap-2">
+                <button
+                    onClick={onView}
+                    className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-5 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95"
+                >
+                    VIEW
+                </button>
+                <button
+                    type="button"
+                    onClick={() => onDelete?.(report)}
+                    className="bg-rose-50 border-2 border-rose-100 text-rose-700 font-black text-[10px] uppercase tracking-widest px-4 py-2.5 rounded-xl hover:border-rose-200 transition-all"
+                >
+                    Delete
+                </button>
+                <input ref={fileInputRef} type="file" className="hidden" onChange={onFileSelected} />
             </div>
         </div>
-        <button
-            onClick={onView}
-            className="bg-white border-2 border-slate-100 text-[#1a6b8a] font-black text-[11px] uppercase tracking-widest px-8 py-2.5 rounded-xl hover:border-[#1a6b8a] hover:shadow-md transition-all active:scale-95"
-        >
-            VIEW
-        </button>
-    </div>
-);
+    );
+};
 
 const ReportDetailsModal = ({ report, onClose }) => {
     const [showFullImage, setShowFullImage] = useState(false);
-    if (!report) return null;
-    const preview = report.preview;
-    const fileNameForType = report.fileName || report.name;
-    const isPdf = /\.pdf$/i.test(fileNameForType);
-    const showPdfViewer = isPdf && !!preview;
-    const isImageExt = fileNameForType.match(/\.(jpe?g|png|gif|webp)$/i) != null;
-    const showImageViewer =
-        !isPdf &&
-        !!preview &&
-        (isImageExt || (typeof preview === 'string' && preview.startsWith('data:image')));
+    const lab = useLabReportDocumentModel(report);
+    const {
+        preview,
+        pdfIframeSrc,
+        mergedLabOrder,
+        parameterSectionsForExport,
+        labReportOrg,
+        labReportPrimaryDoctor,
+        showPdfViewer,
+        showImageViewer,
+        showStructuredLab,
+        showAnyMedia,
+        canDownloadReport,
+        downloadBusy,
+        downloadReport
+    } = lab;
 
-    const downloadReport = () => {
-        if (!preview) return;
-        const link = document.createElement('a');
-        link.href = preview;
-        link.download = report.fileName || report.name;
-        link.rel = 'noopener';
-        link.click();
-    };
+    if (!report) return null;
+    const modalWide = showPdfViewer || showStructuredLab;
 
     return (
-        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 md:p-6 min-h-0">
             <div
-                className={`bg-white w-full rounded-[32px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300 ${showPdfViewer ? 'max-w-[min(768px,calc(100vw-2rem))]' : 'max-w-[450px]'
-                    }`}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="report-details-title"
+                className={`bg-white w-full rounded-2xl sm:rounded-[28px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-300 max-h-[min(95dvh,100vh-1rem)] ${
+                    modalWide
+                        ? 'max-w-[min(90rem,calc(100vw-1rem))]'
+                        : 'max-w-[min(28rem,calc(100vw-1rem))]'
+                }`}
             >
-                <div className="bg-[#2ab5b5] p-6 text-white relative flex justify-between items-start">
-                    <div className="flex items-center gap-2 font-black text-lg tracking-tight pt-1">
-                        <FileSearch size={18} />
-                        Report Details
+                <div className="bg-[#2ab5b5] p-4 sm:p-6 text-white relative flex justify-between items-start gap-3 shrink-0">
+                    <div className="flex items-center gap-2 font-black text-base sm:text-lg tracking-tight pt-1 min-w-0">
+                        <FileSearch size={18} className="shrink-0" />
+                        <span className="truncate">Report Details</span>
                     </div>
-                    <button onClick={onClose} className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0">
+                    <button type="button" onClick={onClose} className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition-colors shrink-0">
                         <X size={14} />
                     </button>
-                    <div className="absolute top-[60px] left-6">
-                        <p className="text-[9px] uppercase tracking-[0.15em] font-black text-emerald-50">
+                    <div className="absolute top-[52px] sm:top-[60px] left-4 sm:left-6 right-12 sm:right-16">
+                        <p className="text-[9px] uppercase tracking-[0.15em] font-black text-emerald-50 truncate">
                             {report.date} • VID RECORDS
                         </p>
                     </div>
                 </div>
 
-                <div className="p-8 pt-10">
-                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-[24px] p-8 flex flex-col items-center justify-center text-center shadow-inner mb-6">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 md:p-8 pt-5 sm:pt-8">
+                    <div
+                        className={`bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl sm:rounded-[24px] p-3 sm:p-5 md:p-8 flex flex-col shadow-inner mb-4 sm:mb-6 min-w-0 w-full ${showStructuredLab ? 'items-stretch text-left' : 'items-center justify-center text-center'}`}
+                    >
                         {showPdfViewer ? (
-                            <div className="w-full h-[min(420px,50vh)] rounded-xl bg-slate-100 mb-4 overflow-hidden border-2 border-white shadow-sm">
-                                <iframe title={report.name} src={preview} className="w-full h-full border-0 bg-white" />
+                            <div className="w-full min-h-[min(320px,45dvh)] h-[clamp(260px,52dvh,72vh)] sm:min-h-[380px] sm:h-[clamp(320px,58dvh,640px)] rounded-lg sm:rounded-xl bg-slate-100 mb-3 sm:mb-4 overflow-hidden border-2 border-white shadow-sm">
+                                <iframe
+                                    title={report.name}
+                                    src={pdfIframeSrc || preview}
+                                    className="w-full h-full border-0 bg-white"
+                                />
                             </div>
                         ) : showImageViewer ? (
                             <div
@@ -1973,32 +2096,58 @@ const ReportDetailsModal = ({ report, onClose }) => {
                                     </div>
                                 )}
                             </div>
-                        ) : (
-                            <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center border border-slate-100 shadow-sm text-[#2ab5b5] mb-4">
+                        ) : !showStructuredLab ? (
+                            <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center border border-slate-100 shadow-sm text-[#2ab5b5] mb-4 shrink-0">
                                 <FileSearch size={28} />
                             </div>
-                        )}
-                        <h4 className="font-black text-[#1E293B] text-[15px] mb-1">{report.name}</h4>
+                        ) : null}
+
+                        {showStructuredLab && mergedLabOrder ? (
+                            <div className="w-full overflow-x-auto mb-4 -mx-1 px-1 sm:mx-0 sm:px-0">
+                                <GeneratedLabReportPreview
+                                    order={mergedLabOrder}
+                                    sections={parameterSectionsForExport}
+                                    organization={labReportOrg}
+                                    primaryDoctor={labReportPrimaryDoctor}
+                                    reportNote={mergedLabOrder.reportNote}
+                                />
+                            </div>
+                        ) : null}
+
+                        {!showAnyMedia && !showStructuredLab ? (
+                            <p className="text-sm font-semibold text-slate-500 max-w-md mb-3">
+                                File preview is not available (offline storage limit). Use Download if the PDF was
+                                saved, or open this order in Lab and re-save the report.
+                            </p>
+                        ) : null}
+
+                        <h4 id="report-details-title" className="font-black text-[#1E293B] text-sm sm:text-[15px] mb-1 break-words max-w-full px-1">
+                            {report.name}
+                        </h4>
                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">• {report.size}</p>
                     </div>
 
-                    <div className="mb-6">
+                    <div className="mb-4 sm:mb-6 shrink-0">
                         <p className="text-[9px] font-black text-[#64748B] uppercase tracking-widest mb-2 pl-1">RADIOLOGIST / LAB REMARKS</p>
-                        <div className="bg-slate-50 rounded-2xl p-5 border border-slate-100">
-                            <p className="text-xs font-bold text-slate-500 italic">"No specific remarks provided for this report."</p>
+                        <div className="bg-slate-50 rounded-xl sm:rounded-2xl p-4 sm:p-5 border border-slate-100">
+                            <p className="text-xs font-bold text-slate-600 leading-relaxed whitespace-pre-wrap">
+                                {String(report.remarks || '').trim()
+                                    ? report.remarks
+                                    : 'No specific remarks provided for this report.'}
+                            </p>
                         </div>
                     </div>
 
                     <button
                         type="button"
-                        onClick={downloadReport}
-                        disabled={!preview}
-                        className="w-full py-4 rounded-2xl bg-[#2ab5b5] font-black text-white text-[11px] uppercase tracking-widest shadow-lg shadow-[#2ab5b5]/30 hover:scale-[1.02] active:scale-95 transition-all mb-3 disabled:opacity-40 disabled:pointer-events-none"
+                        onClick={() => downloadReport()}
+                        disabled={!canDownloadReport || downloadBusy}
+                        className="w-full py-3.5 sm:py-4 rounded-xl sm:rounded-2xl bg-[#2ab5b5] font-black text-white text-[10px] sm:text-[11px] uppercase tracking-widest shadow-lg shadow-[#2ab5b5]/30 hover:scale-[1.01] sm:hover:scale-[1.02] active:scale-95 transition-all mb-3 disabled:opacity-40 disabled:pointer-events-none shrink-0"
                     >
-                        DOWNLOAD HIGH-RES REPORT
+                        {downloadBusy ? 'PREPARING PDF…' : 'DOWNLOAD HIGH-RES REPORT'}
                     </button>
 
-                    <button onClick={onClose} className="w-full py-4 rounded-2xl border-2 border-slate-100 font-black text-[#1E293B] text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-colors shadow-sm active:scale-95">
+                    <button type="button" onClick={onClose} className="w-full py-3.5 sm:py-4 rounded-xl sm:rounded-2xl border-2 border-slate-100 font-black text-[#1E293B] text-[10px] sm:text-[11px] uppercase tracking-widest hover:bg-slate-50 transition-colors shadow-sm active:scale-95 shrink-0">
                         CLOSE DETAILS
                     </button>
                 </div>
@@ -2068,18 +2217,9 @@ const AddReportModal = ({ isOpen, onClose, onSave, defaultPatientId }) => {
 
     if (!isOpen) return null;
 
-    const maxBytes = 15 * 1024 * 1024;
-    const acceptPattern = /\.(png|jpe?g|webp|pdf)$/i;
-
     const pushFiles = (incoming) => {
         if (!incoming?.length) return;
-        const next = Array.from(incoming).filter((f) => {
-            if (f.size > maxBytes) {
-                window.alert(`"${f.name}" is over 15MB.`);
-                return false;
-            }
-            return acceptPattern.test(f.name) || f.type.startsWith('image/') || f.type === 'application/pdf';
-        });
+        const next = Array.from(incoming);
         if (next.length) setFiles((prev) => [...prev, ...next]);
     };
 
@@ -2104,7 +2244,7 @@ const AddReportModal = ({ isOpen, onClose, onSave, defaultPatientId }) => {
             return;
         }
         if (files.length === 0) {
-            window.alert('Add at least one image or PDF.');
+            window.alert('Add at least one file.');
             return;
         }
         setSaving(true);
