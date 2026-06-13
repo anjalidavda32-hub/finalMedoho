@@ -77,9 +77,22 @@ import LabBillingPage from './features/lab-reports/pages/LabBillingPage'
 import LabAnalyticsPage from './features/lab-reports/pages/LabAnalyticsPage'
 import LabOrderDetailPage from './features/lab-reports/pages/LabOrderDetailPage'
 
+// IPD Module
+import IpdLayout from './features/ipd/components/IpdLayout'
+import IpdDashboardPage from './features/ipd/pages/IpdDashboardPage'
+import IpdAdmissionsPage from './features/ipd/pages/IpdAdmissionsPage'
+import IpdAdmissionDetailPage from './features/ipd/pages/IpdAdmissionDetailPage'
+import IpdBedManagementPage from './features/ipd/pages/IpdBedManagementPage'
+import IpdPatientsPage from './features/ipd/pages/IpdPatientsPage'
+import IpdTreatmentPage from './features/ipd/pages/IpdTreatmentPage'
+import IpdNursingNotesPage from './features/ipd/pages/IpdNursingNotesPage'
+import IpdBillingPage from './features/ipd/pages/IpdBillingPage'
+import IpdDischargePage from './features/ipd/pages/IpdDischargePage'
+import IpdReportsPage from './features/ipd/pages/IpdReportsPage'
+
 const App = () => {
   const location = useLocation();
-  const isAuthPage = ['/login', '/signup', '/welcome', '/account-type', '/details', '/subscription', '/checkout', '/hospital-details', '/upload-documents'].includes(location.pathname) || location.pathname.startsWith('/dashboard') || location.pathname.startsWith('/staff') || location.pathname.startsWith('/patients') || location.pathname.startsWith('/appointments') || location.pathname.startsWith('/prescriptions') || location.pathname.startsWith('/reports') || location.pathname.startsWith('/referrals') || location.pathname.startsWith('/billing') || location.pathname.startsWith('/analytics') || location.pathname.startsWith('/follow-ups') || location.pathname.startsWith('/video-consultation') || location.pathname.startsWith('/history') || location.pathname.startsWith('/organization') || location.pathname.startsWith('/settings') || location.pathname.startsWith('/pharma') || location.pathname.startsWith('/lab/') || location.pathname.startsWith('/lab-reports');
+  const isAuthPage = ['/login', '/signup', '/welcome', '/account-type', '/details', '/subscription', '/checkout', '/hospital-details', '/upload-documents'].includes(location.pathname) || location.pathname.startsWith('/dashboard') || location.pathname.startsWith('/staff') || location.pathname.startsWith('/patients') || location.pathname.startsWith('/appointments') || location.pathname.startsWith('/prescriptions') || location.pathname.startsWith('/reports') || location.pathname.startsWith('/referrals') || location.pathname.startsWith('/billing') || location.pathname.startsWith('/analytics') || location.pathname.startsWith('/follow-ups') || location.pathname.startsWith('/video-consultation') || location.pathname.startsWith('/history') || location.pathname.startsWith('/organization') || location.pathname.startsWith('/settings') || location.pathname.startsWith('/pharma') || location.pathname.startsWith('/lab/') || location.pathname.startsWith('/lab-reports') || location.pathname.startsWith('/ipd');
 
   return (
     <>
@@ -150,6 +163,19 @@ const App = () => {
         <Route path="/lab/test-catalog" element={<LabLayout><LabTestCatalogPage /></LabLayout>} />
         <Route path="/lab/billing" element={<LabLayout><LabBillingPage /></LabLayout>} />
         <Route path="/lab/analytics" element={<LabLayout><LabAnalyticsPage /></LabLayout>} />
+
+        {/* IPD Module */}
+        <Route path="/ipd" element={<Navigate to="/ipd/dashboard" replace />} />
+        <Route path="/ipd/dashboard" element={<IpdLayout><IpdDashboardPage /></IpdLayout>} />
+        <Route path="/ipd/admissions" element={<IpdLayout><IpdAdmissionsPage /></IpdLayout>} />
+        <Route path="/ipd/admissions/:id" element={<IpdLayout><IpdAdmissionDetailPage /></IpdLayout>} />
+        <Route path="/ipd/beds" element={<IpdLayout><IpdBedManagementPage /></IpdLayout>} />
+        <Route path="/ipd/patients" element={<IpdLayout><IpdPatientsPage /></IpdLayout>} />
+        <Route path="/ipd/treatment" element={<IpdLayout><IpdTreatmentPage /></IpdLayout>} />
+        <Route path="/ipd/nursing-notes" element={<IpdLayout><IpdNursingNotesPage /></IpdLayout>} />
+        <Route path="/ipd/billing" element={<IpdLayout><IpdBillingPage /></IpdLayout>} />
+        <Route path="/ipd/discharge" element={<IpdLayout><IpdDischargePage /></IpdLayout>} />
+        <Route path="/ipd/reports" element={<IpdLayout><IpdReportsPage /></IpdLayout>} />
 
         {/* Analytics Route */}
         <Route path="/analytics" element={<AdminLayout><AnalyticsPage /></AdminLayout>} />
