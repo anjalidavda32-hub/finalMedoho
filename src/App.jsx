@@ -97,12 +97,8 @@ const App = () => {
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
-        <Route path="/welcome" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
-        <Route path="/details" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
-        <Route path="/subscription" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
         <Route path="/hospital-details" element={<HospitalDetailsPage />} />
         <Route path="/upload-documents" element={<DocumentUploadPage />} />
-        <Route path="/checkout" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
         <Route path="/dashboard" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
         <Route path="/dashboard/superadmindashboard" element={<AdminLayout><SuperAdminDashboard /></AdminLayout>} />
         <Route path="/pharma" element={<PharmaLayout><PharmaDashboardPage /></PharmaLayout>} />
