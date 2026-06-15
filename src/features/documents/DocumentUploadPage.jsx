@@ -17,8 +17,13 @@ const DocumentUploadPage = () => {
     }, [selectedPlan, navigate]);
 
     const handleNext = () => {
-        // Complete documents and details - proceed to payment stage
-        navigate('/checkout', { state: { plan: selectedPlan, onboardingFinished: true } });
+        // Complete documents and activate the workspace directly
+        try {
+            localStorage.setItem('isActivated', 'true');
+        } catch {
+            // ignore storage errors
+        }
+        navigate('/dashboard/superadmindashboard', { state: { activationSuccess: true, plan: selectedPlan } });
     };
 
     const handleBack = () => {

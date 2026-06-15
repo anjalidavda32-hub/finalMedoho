@@ -12,10 +12,11 @@ const SignupPage = () => {
   const handleCreate = () => {
     try {
       localStorage.setItem('currentUser', JSON.stringify({ fullName: fullName.trim(), role: 'Super Admin' }));
+      localStorage.setItem('isActivated', 'true');
     } catch {
       // ignore storage errors
     }
-    navigate('/welcome');
+    navigate('/dashboard/superadmindashboard');
   };
 
   return (

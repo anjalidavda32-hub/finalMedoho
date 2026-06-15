@@ -7,14 +7,9 @@ import Footer from './components/Footer'
 import HomePage from './features/home/HomePage'
 import LoginPage from './features/auth/LoginPage'
 import SignupPage from './features/auth/SignupPage'
-import WelcomeChoicePage from './features/onboarding/WelcomeChoicePage'
-import AccountTypePage from './features/onboarding/AccountTypePage'
-import DoctorDetailsPage from './features/onboarding/DoctorDetailsPage'
-import SubscriptionPlansPage from './features/subscription/SubscriptionPlansPage'
 import SuperAdminDashboard from './features/super-admin/dashboard/SuperAdminDashboard'
 import HospitalDetailsPage from './features/documents/HospitalDetailsPage'
 import DocumentUploadPage from './features/documents/DocumentUploadPage'
-import CheckoutWizard from './features/super-admin/checkout/CheckoutWizard'
 import { ToastContainer } from './components/Toast'
 
 
@@ -53,8 +48,7 @@ import TodayAppointmentsPage from './features/appointments/pages/TodayAppointmen
 import FollowUpListPage from './features/follow-ups/pages/FollowUpListPage'
 
 // Video Consultation Module
-import VideoConsultationListPage from './features/video/VideoConsultationListPage'
-import VideoConsultationRoom from './features/video/VideoConsultationRoom'
+
 import ReportListPage from './features/reports/pages/ReportListPage'
 import OrganizationPage from './features/organization/OrganizationPage'
 import SettingsPage from './features/settings/SettingsPage'
@@ -92,7 +86,7 @@ import IpdReportsPage from './features/ipd/pages/IpdReportsPage'
 
 const App = () => {
   const location = useLocation();
-  const isAuthPage = ['/login', '/signup', '/welcome', '/account-type', '/details', '/subscription', '/checkout', '/hospital-details', '/upload-documents'].includes(location.pathname) || location.pathname.startsWith('/dashboard') || location.pathname.startsWith('/staff') || location.pathname.startsWith('/patients') || location.pathname.startsWith('/appointments') || location.pathname.startsWith('/prescriptions') || location.pathname.startsWith('/reports') || location.pathname.startsWith('/referrals') || location.pathname.startsWith('/billing') || location.pathname.startsWith('/analytics') || location.pathname.startsWith('/follow-ups') || location.pathname.startsWith('/video-consultation') || location.pathname.startsWith('/history') || location.pathname.startsWith('/organization') || location.pathname.startsWith('/settings') || location.pathname.startsWith('/pharma') || location.pathname.startsWith('/lab/') || location.pathname.startsWith('/lab-reports') || location.pathname.startsWith('/ipd');
+  const isAuthPage = ['/login', '/signup', '/hospital-details', '/upload-documents'].includes(location.pathname) || location.pathname.startsWith('/dashboard') || location.pathname.startsWith('/staff') || location.pathname.startsWith('/patients') || location.pathname.startsWith('/appointments') || location.pathname.startsWith('/prescriptions') || location.pathname.startsWith('/reports') || location.pathname.startsWith('/referrals') || location.pathname.startsWith('/billing') || location.pathname.startsWith('/analytics') || location.pathname.startsWith('/follow-ups')  || location.pathname.startsWith('/history') || location.pathname.startsWith('/organization') || location.pathname.startsWith('/settings') || location.pathname.startsWith('/pharma') || location.pathname.startsWith('/lab/') || location.pathname.startsWith('/lab-reports') || location.pathname.startsWith('/ipd');
 
   return (
     <>
@@ -103,13 +97,12 @@ const App = () => {
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
-        <Route path="/welcome" element={<WelcomeChoicePage />} />
-        <Route path="/account-type" element={<AccountTypePage />} />
-        <Route path="/details" element={<DoctorDetailsPage />} />
-        <Route path="/subscription" element={<SubscriptionPlansPage />} />
+        <Route path="/welcome" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
+        <Route path="/details" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
+        <Route path="/subscription" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
         <Route path="/hospital-details" element={<HospitalDetailsPage />} />
         <Route path="/upload-documents" element={<DocumentUploadPage />} />
-        <Route path="/checkout" element={<CheckoutWizard />} />
+        <Route path="/checkout" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
         <Route path="/dashboard" element={<Navigate to="/dashboard/superadmindashboard" replace />} />
         <Route path="/dashboard/superadmindashboard" element={<AdminLayout><SuperAdminDashboard /></AdminLayout>} />
         <Route path="/pharma" element={<PharmaLayout><PharmaDashboardPage /></PharmaLayout>} />
@@ -187,8 +180,7 @@ const App = () => {
         <Route path="/follow-ups" element={<AdminLayout><FollowUpListPage /></AdminLayout>} />
 
         {/* Video Consultation Routes */}
-        <Route path="/video-consultation" element={<AdminLayout><VideoConsultationListPage /></AdminLayout>} />
-        <Route path="/video-consultation/room/:id" element={<VideoConsultationRoom />} />
+
         <Route path="/organization" element={<AdminLayout><OrganizationPage /></AdminLayout>} />
         <Route path="/settings" element={<AdminLayout><SettingsPage /></AdminLayout>} />
       </Routes>

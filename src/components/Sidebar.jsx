@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, Users, Calendar, Video, FileText, FileClock, CreditCard,
+  LayoutDashboard, Users, Calendar, FileText, FileClock, CreditCard,
   Users2, BarChart3, Settings, CheckCircle2, Building2, UserCircle, Lock, LogOut, BedDouble
 } from 'lucide-react';
 import MedohoLogo from '../assets/Medoho.png';
@@ -60,7 +60,7 @@ const Sidebar = ({ isActivated = false, selectedPlan = null, isOpen = false, onC
     { icon: <Users size={20} />, label: tx('patients', 'Patients'), path: "/patients", protected: true },
     { icon: <Calendar size={20} />, label: tx('appointments', 'Appointments'), path: "/appointments", protected: true },
     { icon: <CheckCircle2 size={20} />, label: tx('followUps', 'Follow-ups'), path: "/follow-ups", protected: true },
-    { icon: <Video size={20} />, label: tx('videoConsultation', 'Video Consultation'), path: "/video-consultation", protected: true },
+  
     { icon: <LayoutDashboard size={20} />, label: tx('pharma', 'Pharma & Inventory'), path: "/pharma", protected: false },
     { icon: <BedDouble size={20} />, label: 'IPD Module', path: "/ipd/dashboard", protected: true },
     { icon: <FileText size={20} />, label: 'Lab Module', path: "/lab/dashboard", protected: true, badge: pendingCount },
